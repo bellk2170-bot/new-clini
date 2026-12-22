@@ -680,8 +680,8 @@ function matchNames(d, list){
   return true;
 }
 function setTitle(d){
-  const names=[...new Set(d.subs.filter(s=>s.name).sort((x,y)=>!!x.guess-!!y.guess||!!y.biz-!!x.biz).map(s=>s.name))]; // 확정·사업자 있는 곳 먼저
-  d.named=names.length>0;
+  // 목록 제목은 주소로 고정. 판매자료의 거래처명 칸에 실제 이름이 있던 곳(병원 등)만 이름으로 표시
+  const names=[...new Set(d.subs.filter(s=>s.own).map(s=>s.name))];
   d.name=names.length?names[0]+(d.subs.length>1?` 외 ${d.subs.length-1}`:''):(isImpreciseAddr(d.addr)?d.addr:cleanAddrForGeocode(d.addr));
   d.srch=[d.name,d.addr,cleanAddrForGeocode(d.addr),...d.subs.map(s=>s.name+' '+s.addr+' '+s.biz)].join(' ').toLowerCase();
 }
@@ -693,21 +693,26 @@ function applyPharmList(){
     if(L&&d.subs.some(s=>!s.name)&&matchNames(d,L)) setTitle(d);
   }
 }
+// pharmacies.csv(심평원 자동 수집) + pharmacies-extra.csv(직접 추가하는 약국: name,addr)
 async function loadPharmacies(){
-  try{
-    const res=await fetch('/pharmacies.csv'); if(!res.ok) return;
-    const rows=parseCsvRows((await res.text()).replace(/^\uFEFF/,''));
-    if(!rows.length||rows[0][0]!=='name') return;
-    const m=new Map();
-    for(const [name,addr] of rows.slice(1)){
-      if(!name||!addr) continue;
-      const p=parseAddr(addr), k=roadKey(p)||jibunKey(p); if(!k) continue;
-      if(!m.has(k)) m.set(k,[]);
-      m.get(k).push({name,detail:addrDetail(addr)});
-    }
-    pharmIdx=m; applyPharmList();
-    if(allData.length) renderAll();
-  }catch(e){ console.warn('약국 목록 로드 실패:',e.message); }
+  const read=async(url)=>{
+    try{
+      const res=await fetch(url,{cache:'no-cache'}); if(!res.ok) return [];
+      const rows=parseCsvRows((await res.text()).replace(/^\uFEFF/,''));
+      return rows.length&&String(rows[0][0]).trim()==='name'?rows.slice(1):[];
+    }catch(e){ console.warn('약국 목록 로드 실패:',url,e.message); return []; }
+  };
+  const [extra,main]=await Promise.all([read('/pharmacies-extra.csv'),read('/pharmacies.csv')]);
+  const m=new Map(), nm=(s)=>s.replace(/\s/g,'');
+  for(const [name,...a] of [...extra,...main]){
+    const addr=a.join(',').trim(); if(!name||!addr) continue; // 주소에 쉼표가 있어도 인식
+    const p=parseAddr(addr), k=roadKey(p)||jibunKey(p); if(!k) continue;
+    if(!m.has(k)) m.set(k,[]);
+    if(!m.get(k).some(x=>nm(x.name)===nm(name))) m.get(k).push({name:name.trim(),detail:addrDetail(addr)});
+  }
+  if(!m.size) return;
+  pharmIdx=m; applyPharmList();
+  if(allData.length) renderAll();
 }
 
 async function buildData(rows){
@@ -757,6 +762,7 @@ async function buildData(rows){
     e.addr=top?top[1].best:''; e.bkey=top?top[0]:''; e.precise=!!top&&top[1].rank>0;
     // 상세(층·호)는 대표 건물의 표기 중 가장 자세한 것
     e.detail=Object.keys(e.addrs).filter(a=>buildingKey(a,alias)===e.bkey).map(addrDetail).sort((x,y)=>y.length-x.length)[0]||'';
+    e.own=!!e.name;
     if(!e.name) e.name=Object.keys(e.addrs).map(nameInAddr).find(Boolean)||'';
     delete e.addrs;
   }
@@ -1093,7 +1099,6 @@ function toggleSort(){
 
 const LIST_PAGE=200; let _view=[], _shown=0;
 function addrLineHtml(d){
-  if(d.pharmLabel&&!d.named) return `<span class="pa-pharm">${esc(d.pharmLabel)}</span>`;
   return `<span class="pa-addr">${esc(d.addr||'-')}</span>`+(isImpreciseAddr(d.addr)?'<span style="color:var(--red);font-size:10px;flex-shrink:0">⚠번지없음</span>':'');
 }
 function cardHtml(d){
@@ -1141,17 +1146,8 @@ async function focusItem(ai, fromMap){
   const card=document.querySelector(`.pi[data-ai="${ai}"]`);
   if(card){ card.classList.add('sel'); if(fromMap) card.scrollIntoView({block:'nearest'}); }
 
-  if(!d.lat){ await ensureLoc(d); if(d.lat) saveGeoCache(); if(selData!==d) return; }
+  if(!d.lat){ showPopup(d); await ensureLoc(d); if(d.lat) saveGeoCache(); if(selData!==d) return; }
   showPopup(d);
-
-  if(d.lat && d.pharmLabel===undefined){
-    getClinics(d).then(({pharm,err})=>{
-      if(err&&!pharm.length) return;
-      d.pharmLabel=pharm.length?`💊 ${pharm[0].name}${pharm.length>1?` 외 ${pharm.length-1}`:''}`:null;
-      const el=document.querySelector(`.pi[data-ai="${ai}"] .pa`);
-      if(el) el.innerHTML=addrLineHtml(d);
-    });
-  }
 
   if(gmap && d.lat){
     if(prev&&prev!==d&&markers.length) drawMarkers([prev]); // 직전에 선택했던 곳을 일반 마커로 되돌림
@@ -1203,8 +1199,7 @@ async function showPopup(d){
   // 목록에서 이름을 못 찾았으면 카카오의 같은 건물 약국으로 보충
   if(pharm.length&&d.subs.some(s=>!s.name)&&matchNames(d,pharm.map(p=>({name:p.name,detail:p.detail||''})))){
     setTitle(d);
-    const c=document.querySelector(`.pi[data-ai="${d.i}"]`); if(c) c.outerHTML=cardHtml(d);
-    if(selData===d){ document.getElementById('pp-n').textContent=d.name; drawSubs(d); }
+    if(selData===d) drawSubs(d);
   }
   if(selData!==d) return; // 검색 도중 다른 거래처를 누른 경우
   const none=(t)=>err?`<div class="cli-empty" style="color:var(--red);font-size:11px">⚠ 카카오 검색 오류: ${esc(err)}</div>`:`<div class="cli-empty">${t}</div>`;
@@ -1259,36 +1254,33 @@ async function fetchClinics(lat,lng,addr){
     }catch(e){ err=e.message; }
     return all;
   }
-  // 주소를 카카오 기준 좌표·도로명·지번으로 변환 (네이버 좌표 오차와 지번으로만 등록된 약국 대비)
+
   const q=isImpreciseAddr(addr)?null:cleanAddrForGeocode(addr);
-  let jibunQ='';
-  const conv=q?(await search('address',{query:q}))[0]:null;
-  if(conv){
+  const around=(radius)=>({x:lng,y:lat,radius,sort:'distance'});
+  // 서로 기다릴 필요 없는 검색은 한꺼번에 보내고, 지번 검색만 주소 변환 뒤에 이어서 한다
+  const byJibun=(async()=>{
+    const conv=q?(await search('address',{query:q}))[0]:null; if(!conv) return [];
     const ra=conv.road_address, ja=conv.address;
     if(ra&&ra.address_name&&!myRoad) myRoad=roadKey(parseAddr(ra.address_name));
-    if(ja&&ja.address_name){ jibunQ=ja.address_name; myJibun=jibunKey(parseAddr(jibunQ))||myJibun; }
-    if(parseFloat(conv.y)&&parseFloat(conv.x)){ lat=parseFloat(conv.y); lng=parseFloat(conv.x); }
-  }
-  const around=(radius)=>({x:lng,y:lat,radius,sort:'distance'});
-
+    if(!ja||!ja.address_name) return [];
+    myJibun=jibunKey(parseAddr(ja.address_name))||myJibun;
+    return search('keyword',{query:ja.address_name+' 약국'});
+  })();
+  const [hp,uw,pmNear,pmAddr,pmJibun]=await Promise.all([
+    search('category',{category_group_code:'HP8',...around(150)},2),
+    search('keyword',{query:'의원',...around(150)}),
+    search('category',{category_group_code:'PM9',...around(300)}),
+    q?search('keyword',{query:q+' 약국'}):[],
+    byJibun,
+  ]);
   // 같은 건물 판정: 시군구까지 포함한 도로명(또는 지번)이 일치해야 한다.
   // 어느 쪽 주소도 비교할 수 없을 때만 거리(25m)로 판정 → 옆 건물이 섞이지 않음.
   function sameBuilding(r){
-    const p1=parseAddr(r.road_address_name), p2=parseAddr(r.address_name);
-    const rr=roadKey(p1), rj=jibunKey(p2);
+    const rr=roadKey(parseAddr(r.road_address_name)), rj=jibunKey(parseAddr(r.address_name));
     if(myRoad&&rr) return myRoad===rr;
     if(myJibun&&rj) return myJibun===rj;
     return r.dist<=25;
   }
-
-  const [hp,uw,pmNear,pmKw,pmAddr,pmJibun]=await Promise.all([
-    search('category',{category_group_code:'HP8',...around(300)},3),
-    search('keyword',{query:'의원',...around(250)},1),
-    search('category',{category_group_code:'PM9',...around(500)},3),
-    search('keyword',{query:'약국',...around(200)},2),
-    q?search('keyword',{query:q+' 약국'},1):[],
-    jibunQ?search('keyword',{query:jibunQ+' 약국'},1):[],
-  ]);
   const uniq=(arr)=>{
     const m=new Map();
     for(const r of arr) if(r&&r.id&&!m.has(r.id)){ r.dist=getDist(lat,lng,parseFloat(r.y),parseFloat(r.x)); m.set(r.id,r); }
@@ -1304,7 +1296,7 @@ async function fetchClinics(lat,lng,addr){
     const c={name:nm,type,dist:Math.round(r.dist)};
     if(sameBuilding(r)) same.push(c); else if(r.dist<=100) near.push(c);
   }
-  const pharm=uniq([...pmNear,...pmKw,...pmAddr,...pmJibun])
+  const pharm=uniq([...pmNear,...pmAddr,...pmJibun])
     .filter(r=>(r.category_group_code==='PM9'||/약국/.test(r.place_name||''))&&sameBuilding(r))
     .map(r=>({name:r.place_name,type:'약국'}));
   // 카카오 검색에 안 잡혀도 심평원 약국 목록에 있으면 표시
