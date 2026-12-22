@@ -68,7 +68,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);height:100vh
 .pn{font-size:13px;font-weight:600;margin-bottom:2px}
 .pa{font-size:11px;color:var(--text2);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:2px}
 .pa-addr{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.pa-pharm{color:var(--acc);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pa-pharm{color:var(--c2);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ptags{display:flex;gap:3px;flex-wrap:wrap;margin-bottom:3px}
 .ptag{font-size:10px;padding:2px 6px;border-radius:8px;font-weight:600}
 .t0{background:rgba(79,142,247,.18);color:var(--c1)}
@@ -105,6 +105,15 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);height:100vh
 .cli-type{font-size:10px;color:var(--c4);margin-left:4px}
 .cli-dist{font-size:10px;color:var(--text2);white-space:nowrap}
 .same-badge{font-size:9px;padding:1px 5px;border-radius:4px;background:rgba(79,142,247,.2);color:var(--accent);margin-left:4px;white-space:nowrap}
+/* 사업자별 내역 */
+.sub-cnt{font-size:10px;font-weight:600;color:var(--accent);margin-left:6px;white-space:nowrap}
+.subs{margin-top:8px;border:1px solid var(--border);border-radius:7px;padding:6px 9px;max-height:190px;overflow-y:auto}
+.subs summary{font-size:11px;font-weight:600;color:var(--text2);cursor:pointer}
+.sub{padding:6px 0;border-bottom:1px solid var(--border)}
+.sub:last-child{border:none}
+.sub-top{display:flex;justify-content:space-between;gap:8px;font-size:12px}
+.sub-d{font-size:10px;color:var(--text2);margin-top:1px}
+.iss-btn{font-size:11px;padding:4px 9px;border-radius:7px;border:1px solid var(--c3);background:none;color:var(--c3);cursor:pointer;white-space:nowrap}
 .cli-empty{font-size:12px;color:var(--text2);padding:6px 0}
 
 /* 드래그 / 로딩 */
@@ -210,8 +219,9 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);height:100vh
   </div>
   <div class="geo-bar" id="geo-bar">
     <span class="geo-txt" id="geo-txt">좌표 변환 중...</span>
-    <div class="geo-prog"><div class="geo-fill" id="geo-fill" style="width:0%"></div></div>
+    <div class="geo-prog" id="geo-prog"><div class="geo-fill" id="geo-fill" style="width:0%"></div></div>
   </div>
+  <button class="iss-btn" id="iss-btn" style="display:none" onclick="showIssues()"></button>
   <div class="stats">
     <div class="stat"><div class="stat-v" id="sv-p">0</div><div class="stat-l">거래처</div></div>
     <div class="stat"><div class="stat-v" id="sv-a">-</div><div class="stat-l">총매출</div></div>
@@ -223,7 +233,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);height:100vh
   <div class="side">
     <div class="sh">
       <span id="lcnt">거래처 목록</span>
-      <input id="srch" placeholder="검색..." oninput="renderList()">
+      <input id="srch" placeholder="검색..." oninput="onSearch()">
       <button class="sort-btn" id="sort-btn" onclick="toggleSort()">금액↕</button>
     </div>
     <div class="pl" id="pl">
@@ -235,10 +245,10 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);height:100vh
     <div class="popup" id="popup">
       <button class="closebtn" onclick="closePopup()">✕</button>
       <div class="pname" id="pp-n"></div>
-      <div class="porig" id="pp-o"></div>
       <div class="paddr-txt" id="pp-a"></div>
       <div class="psec">품목별 매출</div>
       <div id="pp-p"></div>
+      <div id="pp-s"></div>
       <div id="bld-section" style="display:none">
         <div class="btabs">
           <button class="btab on" id="tab-same" onclick="switchTab('same')">🏢 같은 건물</button>
@@ -254,9 +264,6 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);height:100vh
 </div>
 
 <script>
-const KAKAO_KEY='2bb9925b17de43f8883914bedc4eefdb';
-const KAKAO_REST='4af93da930b663c45ea66c8b9e7820fb';
-const NAVER_CLIENT_ID='bk2yj9j9jx';
 const PRODS=['리피토정','리피토플러스정','카듀엣정','자큐보정'];
 const PC=['#4f8ef7','#3ecf8e','#f5a623','#b57bee'];
 
@@ -275,7 +282,7 @@ const UNIT_PRICE={
 };
 
 let allData=[], markers=[], gmap, gcache={};
-let activeProd=new Set(); // 처음엔 전체 해제 상태로 시작
+let activeProd=new Set(); // 파일을 올리면 전체 선택
 let activeReg={do:new Set(), si:new Set(), gu:new Set()};
 let allRegs=new Set();
 
@@ -295,45 +302,25 @@ window.initMap=function(){
 };
 
 
-async function startGeocode(addrs){
-  const uniqueAddrs=[...new Set(addrs.filter(Boolean))];
-  const addrTotal=uniqueAddrs.length;
-  if(addrTotal===0) return;
-  const geoBar=document.getElementById('geo-bar');
-  const geoTxt=document.getElementById('geo-txt');
-  const geoFill=document.getElementById('geo-fill');
-  geoBar.classList.add('show');
-  const BATCH=8;
-  for(let i=0;i<uniqueAddrs.length;i+=BATCH){
-    if(!window._mapOn) break;
-    const batch=uniqueAddrs.slice(i,i+BATCH);
-    const pct=Math.round((i/addrTotal)*100);
-    geoTxt.textContent=`📍 좌표 변환 ${Math.min(i+BATCH,addrTotal)}/${addrTotal}`;
-    geoFill.style.width=pct+'%';
-    await Promise.all(batch.map(addr=>geocodeOne(addr)));
-    // gcache 결과를 allData에 반영 (lat 있든 없든 매번 갱신)
-    for(let j=0;j<allData.length;j++){
-      const cached=gcache[allData[j].addr];
-      if(cached){ allData[j].lat=cached.lat; allData[j].lng=cached.lng; }
-    }
-    renderMap();
-    renderList(); // 목록의 🔴좌표없음 뱃지도 실시간 갱신
-    await sleep(120);
-  }
-  geoFill.style.width='100%';
-  geoTxt.textContent='✅ 좌표 변환 완료';
-  await sleep(1500);
-  geoBar.classList.remove('show');
-  renderMap();
-  renderList(); // 최종 목록 갱신
-}
-
 document.getElementById('fi').addEventListener('change',e=>{handleFiles(e.target.files);e.target.value='';});
 document.addEventListener('dragover',e=>{e.preventDefault();document.getElementById('dov').classList.add('show')});
 document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.getElementById('dov').classList.remove('show')});
 document.addEventListener('drop',e=>{e.preventDefault();document.getElementById('dov').classList.remove('show');handleFiles(e.dataTransfer.files)});
 
+// 금액을 정확히 계산하지 못한 행 기록 → 헤더의 '확인 필요' 버튼으로 표시
+let issues={};
+function noteIssue(kind,p,spec){ const k=p+(spec?` [${spec}]`:''); const o=issues[kind]=issues[kind]||{}; o[k]=(o[k]||0)+1; }
+function issueCount(){ return Object.values(issues).reduce((s,o)=>s+Object.values(o).reduce((a,b)=>a+b,0),0); }
+function updateIssueBtn(){
+  const n=issueCount(), b=document.getElementById('iss-btn');
+  b.style.display=n?'':'none'; b.textContent=`⚠ 확인 필요 ${n}행`;
+}
+function showIssues(){
+  alert(Object.entries(issues).map(([k,o])=>`■ ${k}\n`+Object.entries(o).sort((a,b)=>b[1]-a[1]).slice(0,15).map(([p,n])=>`  ${n}행  ${p}`).join('\n')).join('\n\n'));
+}
+
 async function handleFiles(files){
+  const prevIssues=issues; issues={};
   showLoad('파일 읽는 중...',0);
   const rows=[];
   const fileArr=Array.from(files);
@@ -414,7 +401,8 @@ async function handleFiles(files){
   }
   if(hiraLoaded) onHiraLoaded();
 
-  if(rows.length===0){ hideLoad(); return; }
+  if(rows.length===0){ issues=prevIssues; hideLoad(); if(!hiraLoaded) alert('대상 품목(리피토·리피토플러스·카듀엣·자큐보)이 있는 판매자료를 찾지 못했습니다.'); return; }
+  updateIssueBtn();
 
   showLoad('데이터 집계 중...',45);
   await sleep(50);
@@ -431,7 +419,11 @@ function parseXlsx(buf,out){
       const H=rows[0].map(h=>String(h).replace(/\s+/g,''));
       const fc=(...c)=>{for(const x of c){const i=H.findIndex(h=>h.includes(x));if(i>=0)return i;}return -1;};
       const pc=fc('PRODUCT','제품명','품목명','품명');
-      const qc=fc('수량');
+      // '포장내총수량'(포장당 정수)과 실제 공급수량을 구분
+      let qc=fc('공급수량','매출수량','판매수량','출고수량');
+      if(qc<0) qc=H.indexOf('수량');
+      if(qc<0) qc=H.findIndex(h=>h.includes('수량')&&!/포장|총수량|재고/.test(h));
+      const kc=fc('포장내총수량');
       const tc=fc('TARGET','거래처명','입고처명','매입처명','입고처','발주처');
       const dc=fc('주소','소재지','기본주소');
       const sc=fc('규격'); // 규격 컬럼 (통당 정수 파싱용)
@@ -444,7 +436,8 @@ function parseXlsx(buf,out){
         const r=rows[ri];
         const p=String(r[pc]||'').trim();
         if(!p) continue;
-        const det=classify(p);
+        const spec=sc>=0?String(r[sc]||'').trim():'';
+        const det=classify(p,spec);
         if(!det) continue;
         
         let tgt=String(r[tc>=0?tc:0]||'').trim();
@@ -457,8 +450,9 @@ function parseXlsx(buf,out){
         if(!tgt&&!addr) continue;
         
         const qty=qc>=0?parseFloat(String(r[qc]||'0').replace(/,/g,''))||0:0;
-        const spec=sc>=0?String(r[sc]||'').trim():'';
-        const tabs=getTabsPer(spec)||getTabsPer(p); // 규격 우선, 없으면 제품명
+        const tabs=getTabsPer(spec)||getTabsPer(p)||(kc>=0?parseInt(r[kc])||0:0); // 규격 → 제품명 → 포장내총수량
+        if(!tabs) noteIssue('포장단위(정수)를 몰라 0원 처리',p,spec);
+        else if(!det.sure) noteIssue('용량을 몰라 최저 용량 단가로 계산',p,spec);
         const amt=qty*tabs*(UNIT_PRICE[det.key]||0);
         const bizRaw=bc>=0?String(r[bc]||'').replace(/\D/g,''):'';
         const biz=bizRaw.length===10?bizRaw:'';
@@ -468,358 +462,317 @@ function parseXlsx(buf,out){
   }catch(e){ console.warn("parseXlsx 오류:", e); }
 }
 
+// 표기 통일: ㎎·밀리그램 → mg
+function normTxt(s){ return String(s||'').replace(/㎎|밀리그램|밀리그람/g,'mg').replace(/\s+/g,' ').trim(); }
+
+// 포장당 정수. 규격/제품명의 "28T", "90정/병", "10mg/90c", "300tab" 등을 읽는다.
 function getTabsPer(p){
+  p=normTxt(p);
   if(!p) return 0;
-  // 1순위: 슬래시 뒤 숫자+단위 (10mg/90T, 20mg/300정, 10/10/30T 등)
-  let m=p.match(/\/\s*(\d+)\s*(?:tabs?|정|T|t)(?:\b|\(|$)/);
+  const m=p.match(/\/\s*(\d+)\s*(?:정|(?:tabs?|T|C)(?![A-Za-z]))/i) || p.match(/(\d+)\s*(?:정|(?:tabs?|T|C)(?![A-Za-z]))/i);
   if(m) return parseInt(m[1]);
-  // 2순위: 숫자+단위 (28T, 90정, 300tab, 28 정, 300 정 등)
-  m=p.match(/(\d+)\s*(?:tabs?|정|T|t)(?:\b|\(|\s|$)/);
-  if(m) return parseInt(m[1]);
-  // 3순위: 숫자만 (단위 생략: '28', '90', '300')
-  m=p.match(/^(\d+)$/);
-  if(m){ const n=parseInt(m[1]); if([28,30,90,300].includes(n)) return n; }
+  if(/^\d+$/.test(p)){ const n=parseInt(p); if([28,30,90,300].includes(n)) return n; }
   return 0;
 }
 
-function classify(p){
+// 복합제 용량 "5mg/20mg", "10/40/90T", "5mg_10mg" → ['5','20']
+function dosePair(x){
+  const m=x.match(/(?<!\d)(5|10)\s*(?:mg)?\s*[\/_]\s*(10|20|40)(?!\d)(?!\s*(?:T|정|C)(?![가-힣A-Za-z]))/i)
+       || x.match(/(?<!\d)(5|10)\s*(?:mg)?\s+(10|20|40)\s*mg/i);
+  return m?[m[1],m[2]]:null;
+}
+// 단일제 용량
+function doseSingle(x){
+  const m=x.match(/(?<!\d)(10|20|40|80)\s*mg/i)
+       || x.match(/(?:리피토|LIPITOR)\s*정?(?:\([^)]*\))?[\s\/]*(10|20|40|80)(?!\d)(?!\s*(?:T|정|C)(?![가-힣A-Za-z]))/i)
+       || x.match(/^(10|20|40|80)\s*\//);
+  return m?m[1]:null;
+}
+// 제품명+규격 → {cat, key, sure}. sure=false면 용량을 못 읽어 최저 용량으로 가정한 것.
+function classify(name, spec){
+  const p=normTxt(name), sp=normTxt(spec);
+  const pick=(cat,key,def)=> (key&&UNIT_PRICE[key]) ? {cat,key,sure:true} : {cat,key:def,sure:false};
   if(/카듀엣|CADUET/i.test(p)){
-    if(/10[\/\s]*20/i.test(p))return{cat:'카듀엣정',key:'카듀엣_10_20'};
-    if(/5[\/\s]*40/i.test(p)) return{cat:'카듀엣정',key:'카듀엣_5_40'};
-    if(/5[\/\s]*20/i.test(p)) return{cat:'카듀엣정',key:'카듀엣_5_20'};
-    return{cat:'카듀엣정',key:'카듀엣_5_10'};
+    let d=dosePair(p)||dosePair(sp);
+    if(!d){ // 제품명 "카듀엣정5(병)" + 규격 "20mg/30T"
+      const a=p.match(/(?:카듀엣|CADUET)\s*정?\s*(5|10)(?!\d)/i), b=sp.match(/^(10|20|40)\s*mg/i);
+      if(a&&b) d=[a[1],b[1]];
+    }
+    return pick('카듀엣정', d&&`카듀엣_${d[0]}_${d[1]}`, '카듀엣_5_10');
   }
-  if(/자큐보/i.test(p)){
-    if(/구강|ODT/i.test(p))return{cat:'자큐보정',key:'자큐보_구강'};
-    return{cat:'자큐보정',key:'자큐보_일반'};
-  }
-  if(/리피토플러스|리피토\s*플러스|LIPITOR\s*PLUS/i.test(p)){
-    if(/10[\/\s]*40/i.test(p))return{cat:'리피토플러스정',key:'리피토플러스_10_40'};
-    if(/10[\/\s]*20/i.test(p))return{cat:'리피토플러스정',key:'리피토플러스_10_20'};
-    return{cat:'리피토플러스정',key:'리피토플러스_10_10'};
+  if(/자큐보/i.test(p)) return {cat:'자큐보정', key:/구강|ODT/i.test(p)?'자큐보_구강':'자큐보_일반', sure:true};
+  if(/리피토\s*정?\s*플러스|LIPITOR\s*PLUS/i.test(p)){
+    let d=dosePair(p)||dosePair(sp);
+    if(!d){ const b=sp.match(/^(10|20|40)\s*mg/i); if(b) d=['10',b[1]]; }
+    return pick('리피토플러스정', d&&`리피토플러스_10_${d[1]}`, '리피토플러스_10_10');
   }
   if(/리피토|LIPITOR/i.test(p)){
-    // 용량은 'mg' 숫자로만 판정 — 정수(예: 140정)나 다른 숫자를 용량으로 오인하지 않도록
-    const mg=(p.match(/(\d+)\s*mg/i)||[])[1];
-    if(mg==='80')return{cat:'리피토정',key:'리피토_80'};
-    if(mg==='40')return{cat:'리피토정',key:'리피토_40'};
-    if(mg==='20')return{cat:'리피토정',key:'리피토_20'};
-    if(mg==='10')return{cat:'리피토정',key:'리피토_10'};
-    // mg 표기가 없으면 기본 10mg
-    return{cat:'리피토정',key:'리피토_10'};
+    const d=doseSingle(p)||doseSingle(sp);
+    return pick('리피토정', d&&`리피토_${d}`, '리피토_10');
   }
   return null;
 }
 
-// 시·도명(정식명·약칭·'서울시'형)을 인식해 약칭으로 정규화하고, 떼어낸 나머지를 반환.
-// 예) "경상북도 포항시.." → {sido:'경북', rest:'포항시..'}, "서울시 송파.." → {sido:'서울', rest:'송파..'}
-// ※ '광주시'는 경기도 광주시일 수 있어 시도로 보지 않고 흘려보낸다(이후 시/군 추론에서 처리).
+// ===================== 주소 해석 (병합·지역·좌표변환·같은건물 판정 공용) =====================
+const SIDO_NAMES=[
+  ['서울특별시','서울'],['부산광역시','부산'],['대구광역시','대구'],['인천광역시','인천'],
+  ['광주광역시','광주'],['대전광역시','대전'],['울산광역시','울산'],['세종특별자치시','세종'],
+  ['강원특별자치도','강원'],['전북특별자치도','전북'],['제주특별자치도','제주'],['제주특별시','제주'],
+  ['경기도','경기'],['강원도','강원'],['충청북도','충북'],['충청남도','충남'],
+  ['전라북도','전북'],['전라남도','전남'],['경상북도','경북'],['경상남도','경남'],['제주도','제주'],
+  ['서울특별','서울'],['부산광역','부산'],['대구광역','대구'],['인천광역','인천'],['광주광역','광주'],['대전광역','대전'],
+  ['울산광역','울산'],['제주특별','제주'],['강원특별','강원'],['전북특별','전북'],
+  ['서울시','서울'],['부산시','부산'],['대구시','대구'],['인천시','인천'],
+  ['대전시','대전'],['울산시','울산'],['세종시','세종'],
+  ['서울','서울'],['부산','부산'],['대구','대구'],['인천','인천'],['광주','광주'],['대전','대전'],
+  ['울산','울산'],['세종','세종'],['경기','경기'],['강원','강원'],['충북','충북'],['충남','충남'],
+  ['전북','전북'],['전남','전남'],['경북','경북'],['경남','경남'],['제주','제주']
+].sort((a,b)=>b[0].length-a[0].length);
+const METROS=['서울','부산','대구','인천','광주','대전','울산','세종'];
+// 시·군 → 시·도 (시·도가 생략된 주소 보정용. 고성군은 강원·경남 양쪽이라 제외)
+const SIGUN={};
+for(const [sido,list] of Object.entries({
+  경기:'수원시 성남시 안양시 부천시 광명시 평택시 동두천시 안산시 고양시 과천시 구리시 남양주시 오산시 시흥시 군포시 의왕시 하남시 용인시 파주시 이천시 안성시 김포시 화성시 광주시 양주시 포천시 여주시 의정부시 연천군 가평군 양평군',
+  강원:'춘천시 원주시 강릉시 동해시 태백시 속초시 삼척시 홍천군 횡성군 영월군 평창군 정선군 철원군 화천군 양구군 인제군 양양군',
+  충북:'청주시 충주시 제천시 보은군 옥천군 영동군 증평군 진천군 괴산군 음성군 단양군',
+  충남:'천안시 공주시 보령시 아산시 서산시 논산시 계룡시 당진시 금산군 부여군 서천군 청양군 홍성군 예산군 태안군',
+  전북:'전주시 군산시 익산시 정읍시 남원시 김제시 완주군 진안군 무주군 장수군 임실군 순창군 고창군 부안군',
+  전남:'목포시 여수시 순천시 나주시 광양시 담양군 곡성군 구례군 고흥군 보성군 화순군 장흥군 강진군 해남군 영암군 무안군 함평군 영광군 장성군 완도군 진도군 신안군',
+  경북:'포항시 경주시 김천시 안동시 구미시 영주시 영천시 상주시 문경시 경산시 의성군 청송군 영양군 영덕군 청도군 고령군 성주군 칠곡군 예천군 봉화군 울진군 울릉군',
+  경남:'창원시 진주시 통영시 사천시 김해시 밀양시 거제시 양산시 의령군 함안군 창녕군 남해군 하동군 산청군 함양군 거창군 합천군',
+  제주:'제주시 서귀포시', 부산:'기장군', 인천:'강화군 옹진군', 대구:'달성군 군위군', 울산:'울주군'
+})) for(const n of list.split(' ')) SIGUN[n]=sido;
+const SI_WITH_GU=['수원시','성남시','안양시','부천시','안산시','고양시','용인시','화성시','청주시','천안시','전주시','포항시','창원시'];
+const SEOUL_GU=['강남','강동','강북','강서','관악','광진','구로','금천','노원','도봉','동대문','동작','마포','서대문','서초','성동','성북','송파','양천','영등포','용산','은평','종로','중','중랑'];
+const INCHEON_GU=['계양','미추홀','남동','부평','연수'];
+
+// 선두의 시·도명을 떼어 약칭으로 반환. "서울특별시중구"처럼 붙여 쓴 정식명도 인식.
 function detectSido(s){
-  const T=[
-    ['서울특별시','서울'],['부산광역시','부산'],['대구광역시','대구'],['인천광역시','인천'],
-    ['광주광역시','광주'],['대전광역시','대전'],['울산광역시','울산'],['세종특별자치시','세종'],
-    ['강원특별자치도','강원'],['전북특별자치도','전북'],['제주특별자치도','제주'],['제주특별시','제주'],
-    ['경기도','경기'],['강원도','강원'],['충청북도','충북'],['충청남도','충남'],
-    ['전라북도','전북'],['전라남도','전남'],['경상북도','경북'],['경상남도','경남'],['제주도','제주'],
-    ['부산광역','부산'],['대구광역','대구'],['인천광역','인천'],['광주광역','광주'],['대전광역','대전'],
-    ['울산광역','울산'],['제주특별','제주'],['강원특별','강원'],['전북특별','전북'],
-    ['서울시','서울'],['부산시','부산'],['대구시','대구'],['인천시','인천'],
-    ['대전시','대전'],['울산시','울산'],['세종시','세종'],
-    ['서울','서울'],['부산','부산'],['대구','대구'],['인천','인천'],['광주','광주'],['대전','대전'],
-    ['울산','울산'],['세종','세종'],['경기','경기'],['강원','강원'],['충북','충북'],['충남','충남'],
-    ['전북','전북'],['전남','전남'],['경북','경북'],['경남','경남'],['제주','제주']
-  ].sort((a,b)=>b[0].length-a[0].length); // 긴 이름 우선 매칭
-  // 선두의 괄호 보조표기/공백 제거 ("(지족동) 대전 ..." → "대전 ..")
-  let t=(s||'').replace(/^\s+/,'').replace(/^\([^)]*\)\s*/,'').replace(/^\s+/,'');
-  for(const [full,ab] of T){
-    if(t.startsWith(full)){
-      const after=t.slice(full.length);
-      if(after===''||/^[\s,]/.test(after)) return {sido:ab, rest:after.replace(/^[\s,]+/,'')};
-    }
+  const t=(s||'').replace(/^\s+/,'').replace(/^\([^)]*\)\s*/,'').replace(/^\s+/,'');
+  for(const [full,ab] of SIDO_NAMES){
+    if(!t.startsWith(full)) continue;
+    const after=t.slice(full.length);
+    if(after===''||/^[\s,]/.test(after)||(/[시도]$/.test(full)&&/^[가-힣]/.test(after)))
+      return {sido:ab, rest:after.replace(/^[\s,]+/,'')};
   }
   return {sido:null, rest:t};
 }
 
-function extractRegion(addr){
-  if(!addr) return {do:null,si:null,gu:null};
-  let dName=null, sName=null, gName=null;
-
-  const det=detectSido(addr);
-  dName=det.sido;
-  const rest=det.rest;
-
-  // 시·도를 떼어낸 나머지에서 시/군/구 추출.
-  // ※ 시/군은 '맨 앞'에서만(앵커) 추출해야 '...상업시설'의 '시' 등을 오인하지 않음.
-  const siMatch = rest.match(/^\s*([가-힣]+(?:시|군))(?!도)/);
-  if(siMatch) sName = siMatch[1];
-
-  const guMatch = rest.match(/([가-힣]+구)/);
-  if(guMatch) gName = guMatch[1];
-
-  // 주소에서 '경기도'가 생략된 경우 자동 추론 보정
-  if(!dName && sName){
-    const s = sName.replace(/[시군]$/,'');
-    if(['수원','성남','안양','부천','광명','평택','동두천','안산','고양','과천','구리','남양주','오산','시흥','군포','의왕','하남','용인','파주','이천','안성','김포','화성','광주','양주','포천','여주','연천','가평','양평'].includes(s)) dName='경기';
-    else if(['제주','서귀포'].includes(s)) dName='제주';
-  }
-  if(!dName && gName){
-    const g = gName.replace(/구$/,'');
-    if(['강남','강동','강북','강서','관악','광진','구로','금천','노원','도봉','동대문','동작','마포','서대문','서초','성동','성북','송파','양천','영등포','용산','은평','종로','중','중랑'].includes(g)) dName='서울';
-    else if(['계양','미추홀','남동','동','부평','서','연수','중'].includes(g) && !sName) dName='인천';
-  }
-
-  // 매칭 안 되는 경우도 필터에서 배제되지 않도록 '기타' 할당
-  return {do: dName||'기타', si: sName||'', gu: gName||''};
-}
-
-// 주소에서 시/군/구 접두어 추출 (병합 키 충돌 방지용)
-// ※ 같은 장소가 "경기 성남시 …", "경기도 성남시 …", "성남시 …" 처럼
-//   시·도가 있거나/없거나 다르게 적혀도 동일한 prefix를 갖도록 정규화한다.
-//   (기존 버전은 "경기도"의 끝글자 '도'가 prefix에 새어들어가 '도성남시분당구'가 되는 버그가 있었음)
-function addrPrefix(s){
-  const SIDO_FULL={'서울':'서울특별시','부산':'부산광역시','대구':'대구광역시','인천':'인천광역시','광주':'광주광역시','대전':'대전광역시','울산':'울산광역시','세종':'세종특별자치시','경기':'경기도','강원':'강원도','충북':'충청북도','충남':'충청남도','전북':'전라북도','전남':'전라남도','경북':'경상북도','경남':'경상남도','제주':'제주특별자치도'};
-  // 시도 생략 시 시/군·구로 추론 (extractRegion과 동일 규칙)
-  const GG=['수원','성남','안양','부천','광명','평택','동두천','안산','고양','과천','구리','남양주','오산','시흥','군포','의왕','하남','용인','파주','이천','안성','김포','화성','광주','양주','포천','여주','연천','가평','양평'];
-  const SEOUL_GU=['강남','강동','강북','강서','관악','광진','구로','금천','노원','도봉','동대문','동작','마포','서대문','서초','성동','성북','송파','양천','영등포','용산','은평','종로','중','중랑'];
-  const INCHEON_GU=['계양','미추홀','남동','부평','연수']; // 이름 중복 많은 동/서/중구는 제외(오병합 방지)
-
-  // 1) 시·도명 분리 (정식명·약칭·'서울시'형 모두 인식, 약칭으로 정규화)
-  const det=detectSido(s);
-  let sido=det.sido, rest=det.rest;
-  // 2) 시군구는 나머지 '맨 앞'에서만 추출 (본문 단어의 '시'/'구' 오인 방지)
-  let si=null, gu=null;
-  const mg=rest.match(/^\s*([가-힣]+[시군])(?:\s+([가-힣]+구))?/);
-  if(mg){ si=mg[1]; gu=mg[2]||null; }
-  else { const mg2=rest.match(/^\s*([가-힣]+구)/); if(mg2) gu=mg2[1]; }
-  // 3) 시도 생략된 경우 추론
-  if(!sido && si){
-    const b=si.replace(/[시군]$/,'');
-    if(GG.includes(b)) sido='경기';
-    else if(['제주','서귀포'].includes(b)) sido='제주';
-  }
-  if(!sido && gu){
-    const g=gu.replace(/구$/,'');
-    if(SEOUL_GU.includes(g)) sido='서울';
-    else if(INCHEON_GU.includes(g)) sido='인천';
-  }
-  const sidoFull=sido?SIDO_FULL[sido]:'';
-  return (sidoFull+(si||'')+(gu||'')).replace(/\s/g,'');
-}
-
-// 도로명+건물번호(또는 동+번지) 핵심부 추출
-// ※ "두류공원로17길 16"처럼 숫자+길(가길/번길 포함) 뒤의 숫자가 진짜 건물번호.
-//    "분당로 50"처럼 길이 없으면 로/대로 뒤 숫자가 건물번호.
-function addrCore(s){
-  // 도로명: XX로/대로 (+ 선택적 NN길/NN가길/NN번길) + 건물번호
-  const m=s.match(/((?:[가-힣A-Za-z0-9]+)(?:대로|로))(?:\s*(\d+(?:가|번)?길))?\s*[, ]?\s*(\d+(?:-\d+)?)/);
-  if(m){
-    const road=m[1]+(m[2]||'');
-    return (road+m[3]).replace(/\s/g,'');
-  }
-  // 지번주소: 동/리/가 + 번지
-  const m2=s.match(/([가-힣]+(?:동|리|가))\s*(\d+(?:-\d+)?)/);
-  if(m2) return (m2[1]+m2[2]).replace(/\s/g,'');
-  return null;
-}
-
-// 같은 건물 병합용 정규화 키
-// - 호수 없거나 한쪽만 있으면: 도로명+건물번호만으로 키 → 합산
-// - 둘 다 호수 있고 다를 때만: 호수까지 키에 포함 → 분리 유지
-// ※ normalizeAddr는 단독 주소에서 키를 만들므로,
-//   "둘 다 있을 때" 판단은 buildData에서 비교 후 처리
-// 층수 제거: 'N층'이 건물번호에 붙어("715 1층"↔"7151층") 키가 갈리는 것을 방지
+// 'N층'이 건물번호에 붙어("715 1층"↔"7151층") 키가 갈리는 것을 방지
 function stripFloor(s){
-  return s.replace(/지하\s*\d*\s*층/g,' ')      // 지하층 / 지하1층
-          .replace(/(\d)\s+\d+\s*층/g,'$1')      // "건물152 12층" → "152" (건물번호+공백+층)
-          .replace(/(\d)\d\s*층/g,'$1')           // "7151층"→"715", "101층"→"10" (붙은 한자리 층)
+  return s.replace(/지하\s*\d*\s*층/g,' ')
+          .replace(/(\d)\s+\d+\s*층/g,'$1')
+          .replace(/(\d)\d\s*층/g,'$1')
           .replace(/\s+/g,' ').trim();
 }
-function normalizeAddr(a, stripHo){
-  if(!a) return '';
-  let s=a.replace(/\([^)]*\)/g,' ').replace(/@/g,' ');
-  s=s.replace(/[가-힣A-Za-z0-9-]*외\s*\d+\s*필지/g,' ');
-  s=stripFloor(s);
-  s=s.replace(/\s+/g,' ').trim();
-  const prefix=addrPrefix(s), core=addrCore(s);
-  if(!stripHo){
-    const hoM=s.match(/(\d+(?:[~\-]\d+)?)\s*호(?:\s|$|,)/);
-    const ho=hoM?hoM[1]:'';
-    if(core) return prefix+'|'+core+(ho?'|'+ho:'');
-  } else {
-    if(core) return prefix+'|'+core;
-  }
-  return s.replace(/\s/g,'');
-}
-// 호수 추출 헬퍼
-function extractHo(a){
-  const m=(a||'').replace(/\([^)]*\)/g,' ').match(/(\d+(?:[~\-]\d+)?)\s*호(?:\s|$|,)/);
-  return m?m[1]:'';
+
+const RE_ROAD=/([가-힣A-Za-z0-9.·]*[가-힣0-9](?:대로|로|길))(?:\s*(\d+번?[가-힣]?길))?\s*,?\s*(지하\s*)?(\d+(?:-\d+)?)(?!\d|-\d|\s*번?[가-힣]?길|\s*가(?![가-힣]))/;
+const RE_JIBUN=/([가-힣]+)(\d*(?:[.·,]\d+)*)((?:동|리|(?<!상)가)(?:\s*\d+가)?)\s*,?\s*(산\s*)?(\d+(?:-\d+)?)(?!\d|-\d|\s*(?:동|층|호|가|차|단지|블럭|블록)(?![가-힣]))/;
+
+function findJibun(t, eup){
+  const m=t.match(RE_JIBUN);
+  if(!m) return null;
+  // 행정동(성사2동) → 법정동(성사동)으로 통일. '종로5가'의 숫자는 유지.
+  const num=m[3].startsWith('동')?'':m[2];
+  const nm=(m[1]+num+m[3]).replace(/\s/g,'');
+  return {area:(nm.endsWith('리')&&eup?eup:'')+nm, no:(m[4]?'산':'')+m[5]};
 }
 
-// 지오코딩 정확도용: 도로명+건물번호까지만 깔끔히 남긴 주소 문자열
-// (괄호·층/호·상가명 등 잡음을 제거해 네이버 지오코더 적중률을 높임)
+// 주소 → {sido, si, gu, eup, road, bno, jibun, main}
+const _paCache=new Map();
+function parseAddr(a){
+  a=String(a||'');
+  const hit=_paCache.get(a); if(hit) return hit;
+  let s=a.replace(/@/g,' '), inner=[];
+  for(let i=0;i<5;i++){ const b=s; s=s.replace(/\(([^()]*)\)/g,(_,x)=>{inner.push(x);return ' ';}); if(b===s) break; }
+  s=s.replace(/\(([^()]*)$/,(_,x)=>{inner.push(x);return ' ';}).replace(/\)/g,' ');
+  s=s.replace(/외\s*\d+\s*필지/g,' ');
+  const main=stripFloor(s.replace(/\s+/g,' ').trim());
+  let {sido,rest}=detectSido(main), si='', gu='';
+  let m=rest.match(/^\s*([가-힣]{1,4}?[시군])(?=\s|[가-힣]|$)/);
+  if(m && (SIGUN[m[1]] || m[1]==='고성군')){ si=m[1]; rest=rest.slice(m[0].length); }
+  m=rest.match(/^\s*([가-힣]{1,5}?구)(?=\s|$)/);
+  if(!m && (METROS.includes(sido)&&!si || SI_WITH_GU.includes(si))) m=rest.match(/^\s*([가-힣]{1,5}?구)(?=[가-힣])/);
+  if(m){ gu=m[1]; rest=rest.slice(m[0].length); }
+  if(!sido && si) sido=SIGUN[si]||null;
+  if(!sido && gu){ const g=gu.slice(0,-1); sido=SEOUL_GU.includes(g)?'서울':INCHEON_GU.includes(g)?'인천':null; }
+  m=rest.match(/^\s*([가-힣]+[읍면])(?=\s)/);
+  const eup=m?m[1]:'';
+  const out={sido, si, gu, eup, road:null, bno:null, jibun:null, main};
+  m=rest.match(RE_ROAD);
+  if(m){ out.road=(m[1]+(m[2]||'')).replace(/\s/g,''); out.bno=(m[3]?'지하':'')+m[4]; }
+  out.jibun=(m?null:findJibun(rest,eup)) || inner.map(x=>findJibun(x,eup)).find(Boolean) || null;
+  _paCache.set(a,out);
+  return out;
+}
+function addrPrefix(p){ return (p.sido||'')+p.si+p.gu; }
+function roadKey(p){ return p.road?addrPrefix(p)+'|'+p.road+' '+p.bno:null; }
+function jibunKey(p){ return p.jibun?addrPrefix(p)+'|'+p.jibun.area+' '+p.jibun.no:null; }
+
+// 필터용 지역. 광역시의 군(기장군 등)은 '구' 칸에 넣어 함께 고를 수 있게 한다.
+function extractRegion(addr){
+  if(!addr) return {do:null,si:null,gu:null};
+  const p=parseAddr(addr);
+  if(METROS.includes(p.sido)) return {do:p.sido, si:'', gu:p.gu||p.si};
+  return {do:p.sido||'기타', si:p.si, gu:p.gu};
+}
+
+// 번지/건물번호가 없어 위치를 특정할 수 없는 주소인지
+function isImpreciseAddr(addr){
+  const p=parseAddr(addr);
+  return !p.road && !p.jibun;
+}
+
+// 같은 건물 병합 키. 번지가 없으면 주소 문자열 자체가 키.
+function buildingKey(addr, alias){
+  const p=parseAddr(addr), r=roadKey(p);
+  if(r) return r;
+  const j=jibunKey(p);
+  if(j) return (alias&&alias[j])||j;
+  return p.main.replace(/\s/g,'');
+}
+
+// 층·호·상가명을 뺀 주소 (좌표 변환·표시용)
 function cleanAddrForGeocode(a){
-  if(!a) return a;
-  let s=a;
-  s=s.replace(/\([^)]*\)/g,' ').replace(/@/g,' ');
-  s=s.replace(/[가-힣A-Za-z0-9-]*외\s*\d+\s*필지/g,' ');
-  s=s.replace(/\s+/g,' ').trim();
-  // 시도 + 시군구 + 도로명 + 건물번호 까지만 잘라서 반환
-  const m=s.match(/^(.*?(?:대로|로)(?:\s*\d+(?:가|번)?길)?\s*\d+(?:-\d+)?)/);
-  if(m) return m[1].replace(/\s+/g,' ').trim();
-  // 도로명 매칭 실패 시 동+번지까지
-  const m2=s.match(/^(.*?[가-힣]+(?:동|리|가)\s*\d+(?:-\d+)?)/);
-  if(m2) return m2[1].replace(/\s+/g,' ').trim();
-  return s;
+  const p=parseAddr(a);
+  const head=[p.sido,p.si,p.gu,p.eup].filter(Boolean).join(' ');
+  if(p.road) return `${head} ${p.road} ${p.bno.replace('지하','지하 ')}`.trim();
+  if(p.jibun) return `${[p.sido,p.si,p.gu].filter(Boolean).join(' ')} ${p.jibun.area.replace(/^([가-힣]+[읍면])(?=.+리$)/,'$1 ')} ${p.jibun.no}`.trim();
+  return p.main;
+}
+
+// 상세(층·호) 표시용: 건물번호 뒤에 남는 부분
+function addrDetail(a){
+  let s=String(a||''); const p=parseAddr(s);
+  if(p.road){ const k=s.match(new RegExp('(?:로|길)\\s*,?\\s*(?:지하\\s*)?'+p.bno.replace('지하','')+'(?!\\d)')); if(k) s=s.slice(k.index+k[0].length); }
+  const m=s.match(/(?:지하\s*)?\d+\s*층|[A-Za-z가-힣]?\d+(?:[~\-,.]\s*\d+)*\s*호/g);
+  return m?[...new Set(m.map(x=>x.replace(/\s/g,'')))].join(' '):'';
+}
+
+// 거래처명 칸에 실제 이름 대신 주소가 들어온 경우가 많아 구분한다
+function isRealName(t){
+  if(!t) return false;
+  const p=parseAddr(t);
+  return !(p.sido || p.si || p.road || p.jibun);
+}
+
+const PROD_SUM=(o)=>PRODS.reduce((s,p)=>s+(activeProd.has(p)?(o.prods[p]||0):0),0);
+function addInto(t, e){
+  for(const p in e.prods) t.prods[p]=(t.prods[p]||0)+e.prods[p];
+  for(const p in e.qtys) t.qtys[p]=(t.qtys[p]||0)+e.qtys[p];
 }
 
 async function buildData(rows){
-  // 0단계: 사업자번호 신뢰성 가드
-  //  - 한 번호에 거래처명이 5개 초과(공급자/플레이스홀더 의심)
-  //  - 한 번호가 서로 다른 '정밀 건물' 5곳 초과(도매 배송번호 등) → 신뢰 안 함
-  const bizNames={}, bizCores={};
+  // 지번주소 → 도로명 연결표: "수정로 162 (신흥동 5533)" 같은 행에서 학습 (1:1로만 대응될 때 사용)
+  const alias={}, amb=new Set();
+  for(const r of rows){
+    const p=parseAddr(r.addr); if(!p.road||!p.jibun) continue;
+    const j=jibunKey(p), k=roadKey(p);
+    if(alias[j]&&alias[j]!==k) amb.add(j); else alias[j]=k;
+  }
+  amb.forEach(j=>delete alias[j]);
+
+  // 0단계: 사업자번호 신뢰성 가드 — 이름이 5개 초과이거나 건물이 5곳 초과면 도매·배송 번호로 보고 무시
+  const bizNames={}, bizBld={};
   for(const r of rows){
     if(!r.biz) continue;
-    const nm=(r.tgt||'').replace(/\s/g,'');
-    if(nm){ (bizNames[r.biz]=bizNames[r.biz]||new Set()).add(nm); }
-    if(r.addr && !isImpreciseAddr(r.addr)){
-      const sig=(addrPrefix(r.addr)||'')+'|'+(addrCore(r.addr)||'');
-      (bizCores[r.biz]=bizCores[r.biz]||new Set()).add(sig);
-    }
+    if(isRealName(r.tgt)) (bizNames[r.biz]=bizNames[r.biz]||new Set()).add(r.tgt.replace(/\s/g,''));
+    if(r.addr && !isImpreciseAddr(r.addr)) (bizBld[r.biz]=bizBld[r.biz]||new Set()).add(buildingKey(r.addr,alias));
   }
-  const bizBad=new Set();
-  for(const b in bizNames) if(bizNames[b].size>5) bizBad.add(b);
-  for(const b in bizCores) if(bizCores[b].size>5) bizBad.add(b);
-  const useBiz=(r)=> r.biz && !bizBad.has(r.biz);
+  const bad=new Set();
+  for(const b in bizNames) if(bizNames[b].size>5) bad.add(b);
+  for(const b in bizBld) if(bizBld[b].size>5) bad.add(b);
 
-  // 1단계: (사업자번호로 안 묶이는 행만) 호수 그룹핑 → 주소키 결정용
-  const baseGroups={};
+  // 1단계: 거래처(사업자번호, 없으면 주소+호수) 단위 누적
+  const ents={};
   for(const r of rows){
-    if(useBiz(r)) continue;
-    if(!r.addr||r.addr.trim().length<=3) continue;
-    const bk=normalizeAddr(r.addr, true);
-    if(!bk) continue;
-    if(!baseGroups[bk]) baseGroups[bk]=new Set();
-    const ho=extractHo(r.addr);
-    if(ho) baseGroups[bk].add(ho);
+    const biz=r.biz&&!bad.has(r.biz)?r.biz:'';
+    const addr=r.addr||r.tgt;
+    if(!biz && (!addr||addr.trim().length<=3)) continue;
+    const key=biz?'B:'+biz:'A:'+buildingKey(addr,alias)+'|'+(isImpreciseAddr(addr)?'':addrDetail(addr));
+    const e=ents[key]||(ents[key]={biz,name:'',addrs:{},prods:{},qtys:{}});
+    if(addr) e.addrs[addr]=(e.addrs[addr]||0)+1;
+    if(!e.name && isRealName(r.tgt)) e.name=r.tgt;
+    e.prods[r.cat]=(e.prods[r.cat]||0)+r.amt;
+    e.qtys[r.cat]=(e.qtys[r.cat]||0)+r.qty;
   }
 
-  // 2단계: 키 결정 + 누적 (사업자번호 우선, 없으면 주소)
+  // 2단계: 거래처별 대표 주소 = 번지가 있는 건물 중 가장 많이 나온 곳
+  for(const k in ents){
+    const e=ents[k], score={};
+    for(const [a,n] of Object.entries(e.addrs)){
+      const b=buildingKey(a,alias), p=parseAddr(a);
+      const s=score[b]||(score[b]={rank:p.road?2:p.jibun?1:0,n:0,best:a});
+      s.n+=n; if(a.length<s.best.length) s.best=a;
+    }
+    const top=Object.entries(score).sort((x,y)=>(y[1].rank>0)-(x[1].rank>0)||y[1].n-x[1].n||y[1].rank-x[1].rank)[0];
+    e.addr=top?top[1].best:''; e.bkey=top?top[0]:''; e.precise=!!top&&top[1].rank>0;
+    // 상세(층·호)는 대표 건물의 표기 중 가장 자세한 것
+    e.detail=Object.keys(e.addrs).filter(a=>buildingKey(a,alias)===e.bkey).map(addrDetail).sort((x,y)=>y.length-x.length)[0]||'';
+    delete e.addrs;
+  }
+
+  // 3단계: 같은 건물이면 한 줄로 합치고 거래처별 내역은 subs에 보관.
+  //        번지가 없는 주소("OO로"까지만)는 서로 다른 건물일 수 있어 사업자별로 나눠 둔다.
   const mp={};
-  for(const r of rows){
-    let key, biz='';
-    if(useBiz(r)){
-      key='BIZ:'+r.biz; biz=r.biz;
-    } else {
-      if(!r.addr||r.addr.trim().length<=3) continue;
-      const bk=normalizeAddr(r.addr, true);
-      if(!bk) continue;
-      const useHo=(baseGroups[bk]||new Set()).size>=2; // 2개 이상 다른 호수 → 분리
-      key=normalizeAddr(r.addr, !useHo);
-      if(!key) continue;
-    }
-    if(!mp[key]){
-      mp[key]={orig:r.tgt||r.addr, nameSet:!!r.tgt, addr:r.addr||r.tgt, prods:{}, qtys:{}, biz};
-    } else {
-      // 표시 주소: 번지 있는(정밀) 주소 우선, 동급이면 더 짧은 것
-      const cand=r.addr||r.tgt||'';
-      if(cand){
-        const curImp=isImpreciseAddr(mp[key].addr), candImp=isImpreciseAddr(cand);
-        if((curImp && !candImp) || (curImp===candImp && cand.length < mp[key].addr.length))
-          mp[key].addr=cand;
-      }
-      // 거래처명: 실제 거래처명이 한 번이라도 있으면 그것으로 채움
-      if(r.tgt && !mp[key].nameSet){ mp[key].orig=r.tgt; mp[key].nameSet=true; }
-    }
-    mp[key].prods[r.cat]=(mp[key].prods[r.cat]||0)+r.amt;
-    mp[key].qtys[r.cat]=(mp[key].qtys[r.cat]||0)+r.qty;
+  for(const k in ents){
+    const e=ents[k];
+    const key=e.precise?e.bkey:(e.biz?k:'A:'+e.bkey);
+    const t=mp[key]||(mp[key]={addr:e.addr,subs:[],prods:{},qtys:{}});
+    if(e.addr && e.addr.length<t.addr.length) t.addr=e.addr;
+    addInto(t,e); t.subs.push(e);
   }
 
-  // 거래처명이 없던 항목: 이름을 (백필된) 정밀 주소로 채움 → '동까지만' 대신 전체주소 표시
-  for(const k in mp){ if(!mp[k].nameSet) mp[k].orig=mp[k].addr; }
+  allData=Object.values(mp).map(t=>{
+    const names=[...new Set(t.subs.map(s=>s.name).filter(Boolean))];
+    const name=names.length?(names[0]+(t.subs.length>1?` 외 ${t.subs.length-1}`:'')):(isImpreciseAddr(t.addr)?t.addr:cleanAddrForGeocode(t.addr));
+    const srch=[name,t.addr,cleanAddrForGeocode(t.addr),...t.subs.map(s=>s.name+' '+s.addr+' '+s.biz)].join(' ').toLowerCase();
+    return {name,addr:t.addr,reg:extractRegion(t.addr),prods:t.prods,qtys:t.qtys,subs:t.subs,srch,lat:null,lng:null};
+  });
+  allData.forEach((d,i)=>d.i=i);
+  applyGeoCache();
 
-  // 같은 정밀주소면 합치기: 주소키 항목을 '동일 정밀주소의 유일한 사업자번호 항목'으로 흡수.
-  // (서로 다른 사업자번호가 같은 주소를 공유하면 = 같은 건물 다른 약국 → 흡수하지 않음)
-  const sigOf=(a)=> isImpreciseAddr(a) ? null : normalizeAddr(a, false);
-  const bizBySig={}, sigConflict=new Set();
-  for(const k in mp){ const e=mp[k]; if(!e.biz) continue; const s=sigOf(e.addr); if(!s) continue; if(bizBySig[s] && bizBySig[s]!==e) sigConflict.add(s); else bizBySig[s]=e; }
-  for(const k in mp){
-    const e=mp[k]; if(e.biz) continue;
-    const s=sigOf(e.addr); if(!s) continue;
-    const t=bizBySig[s];
-    if(t && !sigConflict.has(s)){
-      for(const p in e.prods) t.prods[p]=(t.prods[p]||0)+e.prods[p];
-      for(const p in e.qtys) t.qtys[p]=(t.qtys[p]||0)+e.qtys[p];
-      if(!t.nameSet && e.nameSet){ t.orig=e.orig; t.nameSet=true; }
-      delete mp[k];
-    }
-  }
-
-  allData=[];
-  const entries=Object.values(mp);
-  for(const e of entries){
-    const reg=extractRegion(e.addr);
-    allData.push({orig:e.orig,name:e.orig,isPh:false,addr:e.addr,reg,prods:e.prods,qtys:e.qtys,lat:null,lng:null});
-  }
-  
-  activeReg={do:new Set(), si:new Set(), gu:new Set()};
+  activeReg={do:new Set(), si:new Set(), gu:new Set()}; _selDo=null; _selSi=null;
+  closePopup(); clearSel();
+  if(!activeProd.size) PRODS.forEach(p=>activeProd.add(p));
   buildFilters();
-  renderList();
-  renderMap();
-
-  // 로딩화면 즉시 닫고 목록 표시 (지도/좌표변환은 지도 ON 시에만)
+  renderAll();
   hideLoad();
-  renderList();
 }
 
-// 상세주소(번지/건물번호) 누락 여부 판정
-// 정확한 주소로 보려면 다음 중 하나가 있어야 함:
-//  - 도로명 + 건물번호  (예: 성남대로 1342, 분당로 50번길 12)
-//  - 지번 + 번지        (예: 태평동 7090, 정자동 178-1)
-function isImpreciseAddr(addr){
-  if(!addr) return true;
-  // 괄호 보조표기 제거, '지하149' 같은 지하 건물번호 인식되게 '지하' 제거
-  let a=addr.replace(/\([^)]*\)/g,' ').replace(/@/g,' ').replace(/지하/g,' ').trim();
-  // 도로명(로/대로/길) + (쉼표/공백) + 건물번호
-  const roadBldNo=/(?:[가-힣A-Za-z0-9]+(?:대로|로|길))\s*[,]?\s*\d+(?:-\d+)?/.test(a);
-  // 지번주소: 동/리/가(성사2동처럼 숫자 포함 가능) + (쉼표/공백) + 번지
-  const jibunNo=/(?:[가-힣]+[0-9]*(?:동|리|가))\s*[,]?\s*\d+(?:-\d+)?/.test(a);
-  return !(roadBldNo||jibunNo);
-}
-
+const _geoWait={};
 async function geocodeOne(addr){
   if(!addr||addr.length<4) return null;
-  if(gcache[addr]!==undefined) return gcache[addr];
-  if(!(window.naver&&naver.maps&&naver.maps.Service)){ gcache[addr]=null; return null; }
-  // 잡음 제거한 주소 우선 시도 → 실패 시 원본 시도
-  const cleaned=cleanAddrForGeocode(addr);
-  const queries=[];
-  if(cleaned && cleaned!==addr) queries.push(cleaned);
-  queries.push(addr);
-  const tryGeocode=(q)=>new Promise(res=>{
+  const key=cleanAddrForGeocode(addr);
+  if(gcache[key]!==undefined) return gcache[key];
+  if(!(window.naver&&naver.maps&&naver.maps.Service)) return null;
+  if(_geoWait[key]) return _geoWait[key];
+  let failed=false; // 통신·한도 오류는 '없음'으로 저장하지 않고 다음에 다시 시도
+  const ask=(q)=>new Promise(res=>{
     try{
-      naver.maps.Service.geocode({query:q}, (status, response)=>{
-        if(status!==naver.maps.Service.Status.OK || !response.v2 || !response.v2.addresses || !response.v2.addresses.length){ res(null); return; }
-        const item=response.v2.addresses[0];
-        res({lat:parseFloat(item.y), lng:parseFloat(item.x)});
+      naver.maps.Service.geocode({query:q},(status,response)=>{
+        if(status!==naver.maps.Service.Status.OK){ failed=true; res(null); return; }
+        const it=response&&response.v2&&response.v2.addresses&&response.v2.addresses[0];
+        res(it?{lat:parseFloat(it.y),lng:parseFloat(it.x)}:null);
       });
-    }catch(e){ res(null); }
+    }catch(e){ failed=true; res(null); }
   });
-  for(const q of queries){
-    const loc=await tryGeocode(q);
-    if(loc){ gcache[addr]=loc; return loc; }
-  }
-  gcache[addr]=null; return null;
+  return _geoWait[key]=(async()=>{
+    let loc=await ask(key);
+    if(!loc&&key!==addr) loc=await ask(addr);
+    if(loc||!failed) gcache[key]=loc;
+    delete _geoWait[key];
+    return loc;
+  })();
 }
-
-
 
 function buildFilters(){
   const pf=document.getElementById('pf');
-  if(!pf.children.length){
+  pf.innerHTML='';
+  {
     PRODS.forEach((p,i)=>{
       const c=document.createElement('button');
-      c.className=`chip p${i}`;c.textContent=p.replace('정',''); // 초기 해제 상태
+      c.className=`chip p${i}${activeProd.has(p)?' on':''}`;c.textContent=p.replace('정','');
       c.onclick=()=>{c.classList.toggle('on');activeProd.has(p)?activeProd.delete(p):activeProd.add(p);renderAll();};
       pf.appendChild(c);
     });
@@ -979,19 +932,93 @@ function getFiltered(){
       if(!pass) return false;
     }
     if(!PRODS.some(p=>d.prods[p]&&activeProd.has(p))) return false;
-    if(q&&!d.name.toLowerCase().includes(q)&&!d.addr.toLowerCase().includes(q)) return false;
+    if(q&&!d.srch.includes(q)) return false;
     return true;
   });
 }
 
-// 약국 캐시: allData 인덱스 → 약국명 표시 텍스트
-const pharmCache={};
-
+// ===================== 지도 마커 =====================
+const MARKER_MAX=800; // 이보다 많으면 지역을 더 좁히도록 안내 (좌표변환 호출량·속도 보호)
+let selMarker=null, selData=null, plotSeq=0, plotTimer=null, lastFitKey='';
+function regionOn(){ return activeReg.do.size+activeReg.si.size+activeReg.gu.size>0; }
+function clearMarkers(){ markers.forEach(m=>m.setMap(null)); markers=[]; }
+function clearSel(){ if(selMarker){ selMarker.setMap(null); selMarker=null; } selData=null; }
+function dotColor(d){
+  const aps=PRODS.filter(p=>d.prods[p]&&activeProd.has(p)).sort((a,b)=>(d.prods[b]||0)-(d.prods[a]||0));
+  return aps.length?PC[PRODS.indexOf(aps[0])]:'#8b90b8';
+}
+function dotIcon(color,size,sel){
+  return {content:`<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};border:${sel?3:1.5}px solid #fff;box-shadow:0 0 0 ${sel?3:1}px ${sel?'#f55656':'rgba(15,17,23,.65)'};box-sizing:border-box;cursor:pointer"></div>`,
+          anchor:new naver.maps.Point(size/2,size/2)};
+}
+function geoMsg(txt,pct,hideAfter){
+  const bar=document.getElementById('geo-bar'); clearTimeout(geoMsg.t);
+  bar.classList.add('show');
+  document.getElementById('geo-txt').textContent=txt;
+  document.getElementById('geo-prog').style.display=pct==null?'none':'';
+  document.getElementById('geo-fill').style.width=(pct||0)+'%';
+  if(hideAfter) geoMsg.t=setTimeout(()=>bar.classList.remove('show'),hideAfter);
+}
+function geoHide(){ clearTimeout(geoMsg.t); document.getElementById('geo-bar').classList.remove('show'); }
 
 function renderMap(){
-  markers.forEach(m=>m.setMap(null));markers=[];
-  if(!gmap) return;
   updateStats(getFiltered());
+  clearTimeout(plotTimer);
+  plotTimer=setTimeout(plotFiltered,150);
+}
+function drawMarkers(list, from){
+  for(let k=from||0;k<list.length;k++){
+    const d=list[k]; if(!d.lat||d===selData) continue;
+    const mk=new naver.maps.Marker({position:new naver.maps.LatLng(d.lat,d.lng),map:gmap,title:d.name,icon:dotIcon(dotColor(d),14)});
+    naver.maps.Event.addListener(mk,'click',()=>focusItem(d.i,true));
+    markers.push(mk);
+  }
+}
+// 지역을 고르면 필터에 걸린 거래처를 모두 지도에 표시
+async function plotFiltered(){
+  const seq=++plotSeq;
+  clearMarkers();
+  if(!gmap) return;
+  if(newMode||!regionOn()){ if(!newMode){ geoHide(); lastFitKey=''; } return; }
+  const all=getFiltered(), list=all.filter(d=>!isImpreciseAddr(d.addr));
+  if(!list.length){ geoHide(); return; }
+  if(list.length>MARKER_MAX){ geoMsg(`📍 ${list.length.toLocaleString()}곳 — 시·군·구까지 고르면 마커가 표시됩니다`); return; }
+  const need=list.filter(d=>!d.lat);
+  drawMarkers(list);
+  const BATCH=8;
+  for(let i=0;i<need.length;i+=BATCH){
+    geoMsg(`📍 좌표 변환 ${Math.min(i+BATCH,need.length)}/${need.length}`,Math.round(i/need.length*100));
+    const b=need.slice(i,i+BATCH);
+    await Promise.all(b.map(ensureLoc));
+    if(seq!==plotSeq) return; // 그 사이 필터가 바뀜
+    drawMarkers(b);
+    await sleep(80);
+    if(seq!==plotSeq) return;
+  }
+  if(need.length) saveGeoCache();
+  const shown=list.filter(d=>d.lat), miss=all.length-shown.length;
+  const fitKey=[...activeReg.do,...activeReg.si,...activeReg.gu].join();
+  if(shown.length&&fitKey!==lastFitKey){
+    lastFitKey=fitKey;
+    const p0=new naver.maps.LatLng(shown[0].lat,shown[0].lng), bd=new naver.maps.LatLngBounds(p0,p0);
+    shown.forEach(d=>bd.extend(new naver.maps.LatLng(d.lat,d.lng)));
+    gmap.fitBounds(bd);
+  }
+  geoMsg(`✅ 마커 ${shown.length}곳${miss?` · 위치 불명 ${miss}곳`:''}`,null,4000);
+}
+
+async function ensureLoc(d){
+  if(d.lat||!d.addr) return;
+  const loc=await geocodeOne(d.addr);
+  if(loc){ d.lat=loc.lat; d.lng=loc.lng; }
+}
+// 변환한 좌표를 브라우저에 저장 → 다음 달 자료를 올려도 같은 주소는 다시 변환하지 않음
+function applyGeoCache(){
+  for(const d of allData){ const c=gcache[cleanAddrForGeocode(d.addr)]; if(c){ d.lat=c.lat; d.lng=c.lng; } }
+}
+function saveGeoCache(){
+  const o={}; for(const k in gcache) if(gcache[k]) o[k]=gcache[k];
+  return idbPut('geo',o);
 }
 
 // 필터 변경 시 지도+목록+통계 한 번에 갱신
@@ -1000,6 +1027,8 @@ function renderAll(){
   if(newMode){ renderNewClinics(); }
   else { renderList(); }
 }
+let _srchT=null;
+function onSearch(){ clearTimeout(_srchT); _srchT=setTimeout(()=>{ if(newMode) renderNewClinics(); else renderAll(); },150); }
 
 // 정렬 상태: null=기본, 'desc'=내림차순, 'asc'=오름차순
 let sortMode=null;
@@ -1014,113 +1043,91 @@ function toggleSort(){
   renderList();
 }
 
+const LIST_PAGE=200; let _view=[], _shown=0;
+function addrLineHtml(d){
+  if(d.pharmLabel) return `<span class="pa-pharm">${esc(d.pharmLabel)}</span>`;
+  return `<span class="pa-addr">${esc(d.addr||'-')}</span>`+(isImpreciseAddr(d.addr)?'<span style="color:var(--red);font-size:10px;flex-shrink:0">⚠번지없음</span>':'');
+}
+function cardHtml(d){
+  const aps=PRODS.filter(p=>d.prods[p]&&activeProd.has(p));
+  const tags=aps.map(p=>`<span class="ptag t${PRODS.indexOf(p)}">${p.replace('정','')}</span>`).join('');
+  const cnt=d.subs.length>1?`<span class="sub-cnt">거래처 ${d.subs.length}</span>`:'';
+  return `<div class="pi${d===selData?' sel':''}" onclick="focusItem(${d.i})" data-ai="${d.i}">
+      <div class="pn">${esc(d.name)}${cnt}</div>
+      <div class="pa">${addrLineHtml(d)}</div>
+      <div class="ptags">${tags}</div>
+      <div class="pt">${fmtA(PROD_SUM(d))}${d.reg.gu||d.reg.si?` · ${d.reg.gu||d.reg.si}`:''}</div>
+    </div>`;
+}
+function moreList(){
+  if(newMode||_shown>=_view.length) return;
+  const part=_view.slice(_shown,_shown+LIST_PAGE); _shown+=part.length;
+  document.getElementById('pl').insertAdjacentHTML('beforeend',part.map(cardHtml).join(''));
+}
+document.getElementById('pl').addEventListener('scroll',e=>{
+  const t=e.target; if(t.scrollTop+t.clientHeight>t.scrollHeight-600) moreList();
+});
 function renderList(){
-  if(newMode) return; // 신규 개원 모드에선 신규 목록을 유지
+  if(newMode||!allData.length) return; // 신규 개원 모드에선 신규 목록을 유지
   let data=getFiltered();
   const el=document.getElementById('pl');
-  document.getElementById('lcnt').textContent=`거래처 ${data.length}곳`;
+  document.getElementById('lcnt').textContent=`거래처 ${data.length.toLocaleString()}곳`;
   if(!data.length){
     el.innerHTML='<div class="empty"><div class="eico">🔍</div><div>조건에 맞는 거래처 없음</div></div>';
-    return;
+    _view=[]; _shown=0; return;
   }
-  // 금액 정렬
   if(sortMode){
-    data=[...data].sort((a,b)=>{
-      const ta=PRODS.filter(p=>activeProd.has(p)).reduce((s,p)=>s+(a.prods[p]||0),0);
-      const tb=PRODS.filter(p=>activeProd.has(p)).reduce((s,p)=>s+(b.prods[p]||0),0);
-      return sortMode==='desc'?tb-ta:ta-tb;
-    });
+    const v=new Map(data.map(d=>[d,PROD_SUM(d)]));
+    data.sort((a,b)=>sortMode==='desc'?v.get(b)-v.get(a):v.get(a)-v.get(b));
   }
-  el.innerHTML=data.map((d,i)=>{
-    const aps=PRODS.filter(p=>d.prods[p]&&activeProd.has(p));
-    const total=aps.reduce((s,p)=>s+(d.prods[p]||0),0);
-    const tags=aps.map(p=>`<span class="ptag t${PRODS.indexOf(p)}">${p.replace('정','')}</span>`).join('');
-    const nm=d.name;
-    // allData 인덱스를 직접 사용해서 정렬과 무관하게 정확히 찾음
-    const ai=allData.indexOf(d);
-    const impWarn=isImpreciseAddr(d.addr)?'<span style="color:var(--red);font-size:10px;flex-shrink:0">⚠번지없음</span>':'';
-    // 약국 캐시가 있으면 주소 대신 약국명 표시
-    const pharmLabel=pharmCache[ai]!==undefined ? pharmCache[ai] : null;
-    const addrLine = pharmLabel!==null
-      ? `<span class="pa-pharm">${pharmLabel}</span>`
-      : `<span class="pa-addr">${d.addr||'-'}</span>${impWarn}`;
-    return `<div class="pi" onclick="focusItem(${ai})" data-i="${i}">
-      <div class="pn">${nm}</div>
-      <div class="pa">${addrLine}</div>
-      <div class="ptags">${tags}</div>
-      <div class="pt">${fmtA(total)}${d.gu?` · ${d.gu}`:''}</div>
-    </div>`;
-  }).join('');
+  _view=data; _shown=0; el.innerHTML=''; el.scrollTop=0;
+  moreList();
 }
 
-async function focusItem(ai){
+async function focusItem(ai, fromMap){
   const d=allData[ai];
   if(!d) return;
-  document.querySelectorAll('.pi').forEach(el=>el.classList.remove('sel'));
-  // 클릭한 항목 선택 표시 (allData 인덱스 기준)
-  document.querySelectorAll('.pi').forEach(el=>{
-    if(parseInt(el.getAttribute('onclick').match(/\d+/)?.[0])===ai) el.classList.add('sel');
-  });
+  const prev=selData;
+  clearSel(); selData=d;
+  document.querySelectorAll('.pi.sel').forEach(el=>el.classList.remove('sel'));
+  const card=document.querySelector(`.pi[data-ai="${ai}"]`);
+  if(card){ card.classList.add('sel'); if(fromMap) card.scrollIntoView({block:'nearest'}); }
 
-  // 좌표 없으면 먼저 변환 후 팝업 열기
-  if(!d.lat && d.addr){
-    const loc=await geocodeOne(d.addr);
-    if(loc){ d.lat=loc.lat; d.lng=loc.lng; }
-  }
-
-  // 팝업 (좌표 변환 완료 후 열어야 병원 검색 동작)
+  if(!d.lat){ await ensureLoc(d); if(d.lat) saveGeoCache(); if(selData!==d) return; }
   showPopup(d);
 
-  // 약국 검색 → 사이드바 카드 주소줄 업데이트
-  if(d.lat && d.lng && pharmCache[ai]===undefined){
-    pharmCache[ai]=null; // 검색 중 중복 호출 방지
-    fetchClinics(d.lat, d.lng, d.addr).then(({pharm})=>{
-      if(pharm.length){
-        const first=pharm[0].name;
-        pharmCache[ai]=pharm.length>1 ? `💊 ${first} 외 ${pharm.length-1}` : `💊 ${first}`;
-      } else {
-        pharmCache[ai]=null; // 없으면 주소로 복원
-      }
-      // 해당 카드만 주소줄 갱신
-      const cardEl=document.querySelector(`.pi[onclick="focusItem(${ai})"] .pa`);
-      if(cardEl){
-        if(pharmCache[ai]!==null){
-          cardEl.innerHTML=`<span class="pa-pharm">${pharmCache[ai]}</span>`;
-        } else {
-          const impWarn=isImpreciseAddr(d.addr)?'<span style="color:var(--red);font-size:10px;flex-shrink:0">⚠번지없음</span>':'';
-          cardEl.innerHTML=`<span class="pa-addr">${d.addr||'-'}</span>${impWarn}`;
-        }
-      }
+  if(d.lat && d.pharmLabel===undefined){
+    getClinics(d).then(({pharm,err})=>{
+      if(err&&!pharm.length) return;
+      d.pharmLabel=pharm.length?`💊 ${pharm[0].name}${pharm.length>1?` 외 ${pharm.length-1}`:''}`:null;
+      const el=document.querySelector(`.pi[data-ai="${ai}"] .pa`);
+      if(el) el.innerHTML=addrLineHtml(d);
     });
   }
 
-  // 지도 마커 표시
-  if(gmap && d.lat && d.lng){
-    markers.forEach(m=>m.setMap(null)); markers=[];
-    const aps=PRODS.filter(p=>d.prods[p]&&activeProd.has(p));
-    const color=aps.length===1?PC[PRODS.indexOf(aps[0])]:'#ffffff';
+  if(gmap && d.lat){
+    if(prev&&prev!==d&&markers.length) drawMarkers([prev]); // 직전에 선택했던 곳을 일반 마커로 되돌림
     const pos=new naver.maps.LatLng(d.lat,d.lng);
-    const mk=new naver.maps.Marker({
-      position:pos, map:gmap, title:d.name,
-      icon:{
-        content:`<div style="width:22px;height:22px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5);transform:translate(-11px,-11px)"></div>`,
-        anchor:new naver.maps.Point(0,0)
-      }
-    });
-    naver.maps.Event.addListener(mk,'click',()=>showPopup(d));
-    markers.push(mk);
-    gmap.panTo(pos);
-    gmap.setZoom(17);
+    selMarker=new naver.maps.Marker({position:pos,map:gmap,title:d.name,zIndex:100,icon:dotIcon(dotColor(d),24,true)});
+    naver.maps.Event.addListener(selMarker,'click',()=>showPopup(d));
+    if(!fromMap){ gmap.setZoom(17); gmap.setCenter(pos); }
   }
+}
+
+function subHtml(s){
+  const biz=s.biz?`${s.biz.slice(0,3)}-${s.biz.slice(3,5)}-${s.biz.slice(5)}`:'사업자번호 없음';
+  const aps=PRODS.filter(p=>s.prods[p]&&activeProd.has(p));
+  return `<div class="sub">
+    <div class="sub-top"><span>${esc(s.name||biz)}</span><b>${fmtA(PROD_SUM(s))}</b></div>
+    <div class="sub-d">${[s.name?biz:'',esc(s.detail)].filter(Boolean).join(' · ')}</div>
+    <div class="sub-d">${aps.map(p=>`<span style="color:${PC[PRODS.indexOf(p)]}">${p.replace('정','')}</span> ${fmtA(s.prods[p])}`).join(' · ')}</div>
+  </div>`;
 }
 
 async function showPopup(d){
   document.getElementById('pp-n').textContent=d.name;
-  document.getElementById('pp-o').textContent='';
-  
-  const _imp=isImpreciseAddr(d.addr);
-  document.getElementById('pp-a').innerHTML=(d.addr||'-')+
-    (_imp?' <span style="color:var(--red);font-weight:600">⚠ 상세주소 없음(번지 누락) — 위치 부정확할 수 있음</span>':'');
+  document.getElementById('pp-a').innerHTML=esc(d.addr||'-')+
+    (isImpreciseAddr(d.addr)?' <span style="color:var(--red);font-weight:600">⚠ 상세주소 없음(번지 누락) — 위치 부정확할 수 있음</span>':'');
 
   const aps=PRODS.filter(p=>d.prods[p]&&activeProd.has(p));
   document.getElementById('pp-p').innerHTML=aps.map(p=>`
@@ -1128,308 +1135,111 @@ async function showPopup(d){
       <span class="ppn" style="color:${PC[PRODS.indexOf(p)]}">${p}</span>
       <span class="pamt">${fmtA(d.prods[p]||0)} <span class="pqty">(${Math.round(d.qtys[p]||0).toLocaleString()}정)</span></span>
     </div>`).join('')||'<div style="color:var(--text2);font-size:12px">데이터 없음</div>';
-  
+
+  const subs=d.subs.filter(s=>PRODS.some(p=>s.prods[p]&&activeProd.has(p))).sort((a,b)=>PROD_SUM(b)-PROD_SUM(a));
+  document.getElementById('pp-s').innerHTML=d.subs.length>1
+    ?`<details class="subs" open><summary>사업자별 매출 ${subs.length}곳</summary>${subs.map(subHtml).join('')}</details>`:'';
+
   document.getElementById('popup').classList.add('show');
 
   const bldSec=document.getElementById('bld-section');
-  if(d.lat&&d.lng){
-    bldSec.style.display='block';
-    document.getElementById('pp-same').innerHTML='<div class="cli-empty">🔍 검색 중...</div>';
-    document.getElementById('pp-near').innerHTML='<div class="cli-empty">🔍 검색 중...</div>';
-    switchTab('same');
-    document.getElementById('pp-pharm').innerHTML='<div class="cli-empty">🔍 검색 중...</div>';
-    const result=await fetchClinics(d.lat,d.lng,d.addr);
-    const {same,pharm,near}=result;
-    // 진단: 같은건물 약국이 없을 때, 카카오가 실제로 돌려준 약국 목록을 보여줌
-    let diag='';
-    if(result._err){
-      diag=`<div class="cli-empty" style="color:var(--red);font-size:11px">⚠ 카카오 검색 오류: ${result._err}<br>(카카오 콘솔에 현재 사이트 도메인 등록 필요)</div>`;
-    } else if(!pharm.length){
-      const myKey=`${result._myRoad||'?'} ${result._myBno||'?'}`;
-      const list=(result._pharmList||[]).map(p=>`<div style="font-size:10px;color:var(--text2);padding:1px 0">· ${p.name} <span style="opacity:.7">[${p.addr||'주소없음'}] ${p.dist}m</span></div>`).join('');
-      diag=`<details style="margin-top:6px"><summary style="font-size:11px;color:var(--text2);cursor:pointer">🔍 검색된 약국 ${result._rawPharm}곳 보기 (내 건물키: ${myKey})</summary>${list||'<div style="font-size:10px;color:var(--text2)">검색 결과 없음</div>'}</details>`;
-    }
-    document.getElementById('pp-same').innerHTML=same.length
-      ?same.map(c=>cliHtml(c,true,false)).join('')
-      :'<div class="cli-empty">같은 건물 의원 없음</div>';
-    // 약국: 해당 주소(같은 건물)에 있을 때만 표시
-    if(pharm.length){
-      document.getElementById('pp-pharm').innerHTML=pharm.map(c=>pharmHtml(c)).join('');
-    } else {
-      document.getElementById('pp-pharm').innerHTML='<div class="cli-empty">좌표 데이터 없음</div>';
-    }
-    document.getElementById('pp-near').innerHTML=near.length
-      ?near.map(c=>cliHtml(c,false,true)).join('')
-      :'<div class="cli-empty">근처 의원 없음</div>';
-  } else {
-    bldSec.style.display='none';
-  }
+  if(!d.lat){ bldSec.style.display='none'; return; }
+  bldSec.style.display='block';
+  const box=(id,h)=>{ document.getElementById(id).innerHTML=h; };
+  ['pp-same','pp-pharm','pp-near'].forEach(id=>box(id,'<div class="cli-empty">🔍 검색 중...</div>'));
+  switchTab('same');
+  const {same,pharm,near,err}=await getClinics(d);
+  if(selData!==d) return; // 검색 도중 다른 거래처를 누른 경우
+  const none=(t)=>err?`<div class="cli-empty" style="color:var(--red);font-size:11px">⚠ 카카오 검색 오류: ${esc(err)}</div>`:`<div class="cli-empty">${t}</div>`;
+  box('pp-same', same.length?same.map(c=>cliHtml(c)).join(''):none('같은 건물 의원 없음'));
+  box('pp-pharm', pharm.length?pharm.map(c=>cliHtml(c)).join(''):none('같은 건물 약국 없음'));
+  box('pp-near', near.length?near.map(c=>cliHtml(c,true)).join(''):none('근처 의원 없음'));
 }
 
-function pharmHtml(c){
+function cliHtml(c,showDist){
   return `<div class="cli">
-    <span class="cli-name">${c.name}<span class="cli-type">약국</span></span>
+    <span class="cli-name">${esc(c.name)}<span class="cli-type">${c.type}</span></span>
+    ${showDist?`<span class="cli-dist">${c.dist}m</span>`:''}
   </div>`;
 }
-
-function cliHtml(c,isSame,showDist){
-  const badge=isSame?'<span class="same-badge">같은건물</span>':'';
-  const dist=showDist?`<span class="cli-dist">${c.dist}m</span>`:'';
-  return `<div class="cli">
-    <span class="cli-name">${c.name}${badge}<span class="cli-type">${c.type}</span></span>
-    ${dist}
-  </div>`;
-}
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 function switchTab(tab){
-  const s=document.getElementById('pp-same');
-  const p=document.getElementById('pp-pharm');
-  const n=document.getElementById('pp-near');
-  [s,p,n].forEach(el=>el.style.display='none');
-  ['tab-same','tab-pharm','tab-near'].forEach(id=>document.getElementById(id).classList.remove('on'));
-  if(tab==='same'){s.style.display='block';document.getElementById('tab-same').classList.add('on');}
-  else if(tab==='pharm'){p.style.display='block';document.getElementById('tab-pharm').classList.add('on');}
-  else{n.style.display='block';document.getElementById('tab-near').classList.add('on');}
+  for(const t of ['same','pharm','near']){
+    document.getElementById('pp-'+t).style.display=t===tab?'block':'none';
+    document.getElementById('tab-'+t).classList.toggle('on',t===tab);
+  }
 }
 
-// 카카오 로컬 REST API로 주변 의원/약국 탐색
+// 카카오 로컬 검색 — REST 키는 서버(/api/kakao, Vercel 환경변수)에만 둔다
+async function kakaoGet(type, params){
+  let res;
+  try{ res=await fetch('/api/kakao?'+new URLSearchParams({type,...params})); }
+  catch(e){ throw new Error('네트워크 오류: '+e.message); }
+  let d=null; try{ d=await res.json(); }catch(e){}
+  if(!res.ok||!d) throw new Error((d&&(d.message||d.msg))||('HTTP '+res.status));
+  return d;
+}
+
+// 같은 거래처를 다시 누르거나 목록·팝업이 동시에 요청해도 한 번만 조회
+function getClinics(d){
+  if(!d._fc) d._fc=fetchClinics(d.lat,d.lng,d.addr).then(r=>{ if(r.err) d._fc=null; return r; });
+  return d._fc;
+}
+
+// 주변 의원/약국 탐색
 async function fetchClinics(lat,lng,addr){
-  // 내 주소의 도로명 + 건물번호 추출 (같은 건물 판정용)
-  // ※ 도로명에 'NN길/NN가길/NN번길'이 붙을 수 있고, 그 "뒤" 숫자가 건물번호.
-  //   예) 산성대로372번길 14 → road=산성대로372번길, bno=14
-  //       두류공원로17길 16   → road=두류공원로17길,   bno=16
-  //       분당로 50          → road=분당로,          bno=50
-  function extractRoadAndBno(a){
-    if(!a) return {road:null, bno:null};
-    // 괄호/@제거 후 공백까지 모두 제거 → 띄어쓰기 차이 무력화
-    const s=a.replace(/\([^)]*\)/g,' ').replace(/@/g,' ').replace(/\s+/g,'');
-    // '…로/대로' + (NN길)? + 건물번호 패턴을 끝까지 훑어 마지막 매치 채택
-    const re=/([가-힣]+?(?:대로|로))(\d+(?:가|번)?길)?(\d+(?:-\d+)?)/g;
-    let best=null, mm;
-    while((mm=re.exec(s))){
-      let road=mm[1];
-      // 행정구역 경계에서 잘라 순수 도로명만 남김.
-      // '시'는 도로명(시민로 등)에 흔히 쓰여 단독으로는 자르지 않고,
-      // 구/군/읍/면/동/리 또는 'OO시' 뒤에 구/군이 이어질 때만 제거.
-      road=road.replace(/^.*(?:광역시|특별시|특별자치시|[가-힣]+시(?=[가-힣]+[구군])|[가-힣]+[구군]|[가-힣]+[읍면동리])(?=[가-힣])/,'');
-      best={road:road+(mm[2]||''), bno:mm[3]};
-    }
-    return best||{road:null, bno:null};
-  }
-  const {road:myRoad, bno:myBno}=extractRoadAndBno(addr);
-
-  // 카카오 API 진단용 (마지막 에러 기록)
-  let _kakaoErr=null;
-
-  // 카카오 로컬 키워드 검색 헬퍼 (pages: 가져올 페이지 수, 페이지당 15개)
-  async function kakaoSearch(kw, radius=200, pages=1){
+  const my=parseAddr(addr), myRoad=roadKey(my), myJibun=jibunKey(my);
+  let err=null;
+  async function search(type, params, pages=1){
     const all=[];
-    for(let p=1;p<=pages;p++){
-      try{
-        const res=await fetch(
-          `https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(kw)}&x=${lng}&y=${lat}&radius=${radius}&sort=distance&size=15&page=${p}`,
-          {headers:{'Authorization':`KakaoAK ${KAKAO_REST}`}}
-        );
-        if(!res.ok){ _kakaoErr=`HTTP ${res.status} (${kw})`; break; }
-        const d=await res.json();
-        if(d.errorType||d.code){ _kakaoErr=`${d.errorType||d.code}: ${d.message||''}`; break; }
-        if(d.documents) all.push(...d.documents);
-        if(!d.documents||d.documents.length<15||(d.meta&&d.meta.is_end)) break;
-      }catch(e){ _kakaoErr='네트워크/CORS 오류: '+e.message; break; }
-    }
-    return all;
-  }
-
-  // 주소 기반 검색 (좌표 오차 무관) — 같은 건물 약국 누락 방지용
-  async function kakaoSearchByAddr(query, size=15){
     try{
-      const res=await fetch(
-        `https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(query)}&size=${size}`,
-        {headers:{'Authorization':`KakaoAK ${KAKAO_REST}`}}
-      );
-      if(!res.ok){ _kakaoErr=`HTTP ${res.status} (addr)`; }
-      const d=await res.json();
-      if(d.errorType||d.code){ _kakaoErr=`${d.errorType||d.code}: ${d.message||''}`; }
-      return d.documents||[];
-    }catch(e){ _kakaoErr='네트워크/CORS 오류: '+e.message; return []; }
-  }
-
-  // 지번주소(동/리/가 + 번지) 추출 — 도로명이 없을 때 보조 매칭용
-  // 공백을 유지해 동(洞) 이름이 앞의 시/군/구와 붙어 깎이지 않게 함 (예: 구로동→로동 방지)
-  function extractJibun(a){
-    if(!a) return null;
-    const s=a.replace(/\([^)]*\)/g,' ').replace(/@/g,' ').replace(/\s+/g,' ').trim();
-    // 문자열 시작 또는 공백 뒤의 '○○동/리/가' 토큰 + 번지
-    const m=s.match(/(?:^|\s)([가-힣]+(?:동|리|가))\s*(\d+(?:-\d+)?)/);
-    return m?(m[1]+m[2]):null;
-  }
-  const myJibun=extractJibun(addr);
-
-  // 같은 건물 판정
-  // 1) 도로명+건물번호가 같으면 → 거리와 무관하게 같은 건물 (좌표 오차 방지)
-  // 2) 지번(동+번지)이 같아도 같은 건물
-  // 3) 위 정보가 없으면 거리 25m 이내로 fallback
-  function sameBuilding(dist, r){
-    const raddrRoad=r.road_address_name||'';
-    const raddrJibun=r.address_name||'';
-    if(myRoad && myBno){
-      const {road:rRoad, bno:rBno}=extractRoadAndBno(raddrRoad||raddrJibun);
-      if(rRoad && rBno && rRoad===myRoad && rBno===myBno) return true;
-    }
-    if(myJibun){
-      const rJibun=extractJibun(raddrJibun||raddrRoad);
-      if(rJibun && rJibun===myJibun) return true;
-    }
-    // 주소 매칭이 안 될 때만 거리로 판정 (좁게)
-    return dist<=25;
-  }
-
-  // 카카오 카테고리 검색 (PM9=약국, HP8=병원) — 키워드검색보다 누락이 적음
-  async function kakaoCategory(code, radius=500, pages=3){
-    const all=[];
-    for(let p=1;p<=pages;p++){
-      try{
-        const res=await fetch(
-          `https://dapi.kakao.com/v2/local/search/category.json?category_group_code=${code}&x=${lng}&y=${lat}&radius=${radius}&sort=distance&size=15&page=${p}`,
-          {headers:{'Authorization':`KakaoAK ${KAKAO_REST}`}}
-        );
-        if(!res.ok){ _kakaoErr=`HTTP ${res.status} (cat ${code})`; break; }
-        const d=await res.json();
-        if(d.errorType||d.code){ _kakaoErr=`${d.errorType||d.code}: ${d.message||''}`; break; }
-        if(d.documents) all.push(...d.documents);
+      for(let p=1;p<=pages;p++){
+        const d=await kakaoGet(type,{...params,size:15,page:p});
+        all.push(...(d.documents||[]));
         if(!d.documents||d.documents.length<15||(d.meta&&d.meta.is_end)) break;
-      }catch(e){ _kakaoErr='네트워크/CORS 오류: '+e.message; break; }
-    }
+      }
+    }catch(e){ err=e.message; }
     return all;
   }
+  const around=(radius)=>({x:lng,y:lat,radius,sort:'distance'});
 
-  // 의원/병원 + 약국 병렬 검색
-  const cleanAddr=(addr||'').replace(/\([^)]*\)/g,' ').replace(/@/g,' ').replace(/\s+/g,' ').trim();
-  // 도로명+건물번호까지만 자른 주소 (예: 경기 성남시 수정구 수정로 141-1)
-  const roadAddrOnly=(()=>{
-    const m=cleanAddr.match(/^(.*?(?:대로|로)(?:\s*\d+(?:가|번)?길)?\s*\d+(?:-\d+)?)/);
-    return m?m[1].trim():cleanAddr;
-  })();
-  // 지번주소 추출 (시군구 + 동 + 번지) — 카카오가 지번으로만 등록한 약국 매칭용
-  // 괄호 안(예: (태평동))도 살펴봄
-  const jibunAddrQuery=(()=>{
-    const sgg=(addr||'').match(/([가-힣]+[시군](?:\s+[가-힣]+구)?)/);
-    const full=(addr||'').replace(/@/g,' ');
-    const dong=full.match(/([가-힣]+[0-9]*(?:동|리|가))\s*[,]?\s*(\d+(?:-\d+)?)/);
-    if(dong) return ((sgg?sgg[1]+' ':'')+dong[1]+' '+dong[2]).trim();
-    return null;
-  })();
-  const [clinics1, clinics2, pharmsCat50, pharmsCatWide, pharmsByAddr1, pharmsByAddr2, pharmsByAddr3]=await Promise.all([
-    kakaoCategory('HP8', 300, 2),               // 병원/의원 카테고리
-    kakaoSearch('의원', 250, 1),
-    kakaoCategory('PM9', 50, 1),                 // 약국 반경 50m (주 표시용)
-    kakaoCategory('PM9', 500, 3),                // 약국 반경 500m (주변약국 fallback 풀)
-    cleanAddr ? kakaoSearchByAddr(roadAddrOnly+' 약국', 15) : Promise.resolve([]),
-    roadAddrOnly!==cleanAddr ? kakaoSearchByAddr(cleanAddr, 15) : Promise.resolve([]),
-    jibunAddrQuery ? kakaoSearchByAddr(jibunAddrQuery+' 약국', 15) : Promise.resolve([]),
+  // 같은 건물 판정: 시군구까지 포함한 도로명(또는 지번)이 일치해야 한다.
+  // 어느 쪽 주소도 비교할 수 없을 때만 거리(25m)로 판정 → 옆 건물이 섞이지 않음.
+  function sameBuilding(r){
+    const p1=parseAddr(r.road_address_name), p2=parseAddr(r.address_name);
+    const rr=roadKey(p1), rj=jibunKey(p2);
+    if(myRoad&&rr) return myRoad===rr;
+    if(myJibun&&rj) return myJibun===rj;
+    return r.dist<=25;
+  }
+
+  const q=isImpreciseAddr(addr)?null:cleanAddrForGeocode(addr);
+  const [hp,uw,pmNear,pmAddr]=await Promise.all([
+    search('category',{category_group_code:'HP8',...around(300)},3),
+    search('keyword',{query:'의원',...around(250)},1),
+    search('category',{category_group_code:'PM9',...around(500)},3),
+    q?search('keyword',{query:q+' 약국'},1):[],
   ]);
-  // 주소검색으로 나온 약국(좌표 무관, 같은건물 후보)
-  const addrPharms=[...pharmsByAddr1, ...pharmsByAddr2, ...pharmsByAddr3].filter(r=>r&&(r.category_group_code==='PM9'||/약국/.test(r.place_name||'')));
-  // 반경 50m 약국
-  const pharmMap=new Map();
-  [...pharmsCat50].forEach(r=>{ if(r&&r.id) pharmMap.set(r.id,r); });
-  const pharms50=[...pharmMap.values()];
-  // 주변 fallback 풀 (500m)
-  const widePharmMap=new Map();
-  [...pharmsCatWide].forEach(r=>{ if(r&&r.id) widePharmMap.set(r.id,r); });
-  const pharmsWide=[...widePharmMap.values()];
+  const uniq=(arr)=>{
+    const m=new Map();
+    for(const r of arr) if(r&&r.id&&!m.has(r.id)){ r.dist=getDist(lat,lng,parseFloat(r.y),parseFloat(r.x)); m.set(r.id,r); }
+    return [...m.values()].sort((a,b)=>a.dist-b.dist);
+  };
 
-  // 의원 중복 제거 (HP8 카테고리 + 의원 키워드)
-  const clinicMap=new Map();
-  [...clinics1,...clinics2].forEach(r=>{ if(r&&r.id) clinicMap.set(r.id,r); });
-
-  // === [의원 전용] 같은 건물 판정 — 이전 버전 로직 복원 (해당 주소 의원 정확도 ↑) ===
-  // 약국 쪽 sameBuilding/extractRoadAndBno와 분리. 의원에는 이 함수만 사용.
-  function extractRoadAndBnoC(a){
-    if(!a) return {road:null, bno:null};
-    const s=a.replace(/\([^)]*\)/g,' ').replace(/@/g,' ');
-    const m=s.match(/((?:[가-힣A-Za-z0-9]+)(?:대로|로))(?:\s*(\d+(?:가|번)?길))?\s*[, ]?\s*(\d+(?:-\d+)?)/);
-    if(m){
-      const road=(m[1]+(m[2]||'')).replace(/\s/g,'');
-      return {road, bno:m[3]};
-    }
-    return {road:null, bno:null};
+  const same=[],near=[];
+  for(const r of uniq([...hp,...uw])){
+    const nm=r.place_name||'';
+    if(r.category_group_code&&r.category_group_code!=='HP8') continue;
+    if(/치과|한의원|한방/.test(nm+(r.category_name||''))) continue; // 치과·한의원 제외 (요청사항)
+    const type=['이비인후과','가정의학과','정형외과','피부과','내과','안과'].find(t=>nm.includes(t))||(nm.includes('병원')?'병원':'의원');
+    const c={name:nm,type,dist:Math.round(r.dist)};
+    if(sameBuilding(r)) same.push(c); else if(r.dist<=100) near.push(c);
   }
-  const {road:myRoadC, bno:myBnoC}=extractRoadAndBnoC(addr);
-  function sameBuildingC(dist, raddr){
-    if(dist<=25) return true;
-    if(dist<=60 && myRoadC && myBnoC){
-      const {road:rRoad, bno:rBno}=extractRoadAndBnoC(raddr);
-      if(rRoad && rBno && rRoad===myRoadC && rBno===myBnoC) return true;
-    }
-    return false;
-  }
-
-  const same=[],pharm=[],near=[];
-
-  // 의원/병원 분류
-  for(const r of clinicMap.values()){
-    const rlat=parseFloat(r.y), rlng=parseFloat(r.x);
-    const dist=getDist(lat,lng,rlat,rlng);
-    const raddr=r.road_address_name||r.address_name||'';
-    const isSame=sameBuildingC(dist, raddr);
-
-    const nm=r.place_name;
-    // 치과·한의원은 제외 (요청사항)
-    if(nm.includes('치과')||nm.includes('한의원')||nm.includes('한방')) continue;
-
-    let type='의원';
-    if(nm.includes('내과')) type='내과';
-    else if(nm.includes('이비인후과')) type='이비인후과';
-    else if(nm.includes('가정의학과')||nm.includes('가정의')) type='가정의학과';
-    else if(nm.includes('정형외과')) type='정형외과';
-    else if(nm.includes('피부과')) type='피부과';
-    else if(nm.includes('안과')) type='안과';
-    else if(nm.includes('병원')) type='병원';
-
-    if(isSame) same.push({name:nm,type,dist:Math.round(dist)});
-    else if(dist<=100) near.push({name:nm,type,dist:Math.round(dist)});
-  }
-
-  // === 약국: 해당 주소(같은 건물)에 있는 약국만 표시 ===
-  const _allPharmDbg=[];
-  const pharmSeen=new Set();
-  function addPharm(r){
-    const nm=r.place_name;
-    if(pharmSeen.has(nm)) return;
-    pharmSeen.add(nm);
-    pharm.push({name:nm, type:'약국'});
-  }
-
-  // 1) 반경 50m 약국 중 같은 건물(해당 주소)인 약국만
-  for(const r of pharms50){
-    const dist=getDist(lat,lng,parseFloat(r.y),parseFloat(r.x));
-    _allPharmDbg.push({name:r.place_name, addr:r.road_address_name||r.address_name||'', dist:Math.round(dist)});
-    if(dist<=50 && sameBuilding(dist,r)) addPharm(r);
-  }
-  // 2) 주소로 매칭된 약국 (좌표 오차로 50m에서 빠진 같은 건물)
-  for(const r of addrPharms){
-    if(sameBuilding(99999, r)){ // 거리 무시, 주소만으로 판정
-      addPharm(r);
-    }
-  }
-  // 3) 500m 풀에서 도로명+번지(또는 지번)가 정확히 일치하는 약국 (좌표가 50m 넘게 어긋난 경우 복구)
-  //    거리로 넣는 게 아니라 같은 건물 주소일 때만 → 오탐 없음.
-  const _dbgSeen=new Set(_allPharmDbg.map(p=>p.name));
-  for(const r of pharmsWide){
-    const dist=getDist(lat,lng,parseFloat(r.y),parseFloat(r.x));
-    if(!_dbgSeen.has(r.place_name)){ _dbgSeen.add(r.place_name); _allPharmDbg.push({name:r.place_name, addr:r.road_address_name||r.address_name||'', dist:Math.round(dist)}); }
-    if(sameBuilding(dist, r)) addPharm(r);
-  }
-  // (주변 약국 fallback 제거 — 해당 주소에 약국이 있을 때만 표시)
-  const pharmFallback=false;
-  _allPharmDbg.sort((a,b)=>a.dist-b.dist);
-
-  same.sort((a,b)=>a.dist-b.dist);
-  near.sort((a,b)=>a.dist-b.dist);
-  return {same:same.slice(0,15), pharm:pharm.slice(0,5), near:near.slice(0,15),
-          _err:_kakaoErr, _rawPharm:(pharms50.length+pharmsWide.length), _rawClinic:clinicMap.size,
-          _myRoad:myRoad, _myBno:myBno, _pharmFallback:pharmFallback, _pharmList:_allPharmDbg.slice(0,12)};
+  const pharm=uniq([...pmNear,...pmAddr])
+    .filter(r=>(r.category_group_code==='PM9'||/약국/.test(r.place_name||''))&&sameBuilding(r))
+    .map(r=>({name:r.place_name,type:'약국'}));
+  return {same:same.slice(0,30), pharm:pharm.slice(0,5), near:near.slice(0,15), err};
 }
 
 function getDist(la1,lo1,la2,lo2){
@@ -1529,7 +1339,7 @@ function clinicReg(c){ if(!c.reg) c.reg=extractRegion(c.addr); return c.reg; }
 function onHiraLoaded(){
   buildNewKindChips(); buildNewPeriodChips(); buildNewSidoChips();
   document.getElementById('new-base').textContent=fmtYmd(newMaxDate());
-  updateNewCnt();
+  if(newMode) renderNewClinics(); else updateNewCnt();
 }
 function fmtYmd(y){ return (y&&y.length>=8)?`${y.slice(0,4)}-${y.slice(4,6)}-${y.slice(6,8)}`:'-'; }
 function newMaxDate(){ let m='00000000'; for(const c of newClinics){ if(c.ymd>m) m=c.ymd; } return m; }
@@ -1640,22 +1450,22 @@ function toggleNewMode(){
   const srch=document.getElementById('srch');
   if(newMode){
     srch.placeholder='기관명 검색...';
-    srch.oninput=()=>renderNewClinics();
+    clearSel(); closePopup();
+    renderMap();
     if(!newClinics.length){
       document.getElementById('new-kinds').innerHTML='';
       document.getElementById('new-period').innerHTML='';
       document.getElementById('new-sido').innerHTML='';
       document.getElementById('new-sigu').innerHTML='';
       document.getElementById('new-base').textContent='-';
-      document.getElementById('pl').innerHTML='<div class="empty"><div class="eico">🔄</div><div>최신 버튼을 눌러<br>개원 데이터를 불러오세요</div></div>';
+      document.getElementById('pl').innerHTML='<div class="empty"><div class="eico">🔄</div><div>개원 데이터를 불러오지 못했습니다</div><button class="upbtn" onclick="loadFromGithub(true)">다시 불러오기</button></div>';
     } else {
       renderNewClinics();
     }
   } else {
     srch.placeholder='검색...';
     srch.value='';
-    srch.oninput=()=>renderList();
-    clearNewMarkers(); renderMap(); renderList();
+    clearNewMarkers(); lastFitKey=''; renderAll();
   }
 }
 function clearNewMarkers(){
@@ -1670,9 +1480,9 @@ function openNewInfo(c,pos){
   if(!gmap) return;
   if(!newInfo) newInfo=new naver.maps.InfoWindow({backgroundColor:'#1a1d27',borderColor:'#2e3150',borderWidth:1,anchorColor:'#1a1d27',pixelOffset:new naver.maps.Point(0,-8)});
   newInfo.setContent(`<div style="padding:9px 12px;max-width:250px;font-family:sans-serif;color:#e8eaf6;font-size:12px;line-height:1.5">
-    <div style="font-weight:700">${c.name} <span style="color:#f5a623">${c.kind}</span></div>
+    <div style="font-weight:700">${esc(c.name)} <span style="color:#f5a623">${c.kind}</span></div>
     <div style="color:#8b90b8">개원일 ${c.date}${c.dept?' · '+c.dept:''}</div>
-    <div style="margin-top:2px">${c.addr}</div>
+    <div style="margin-top:2px">${esc(c.addr)}</div>
   </div>`);
   newInfo.open(gmap,pos);
 }
@@ -1697,8 +1507,8 @@ function renderNewList(list){
   if(!list.length){ el.innerHTML='<div class="empty"><div class="eico">🆕</div><div>조건에 맞는 신규 개원 없음</div></div>'; return; }
   el.innerHTML=list.map((c,i)=>`
     <div class="pi" onclick="focusNewClinic(${i})">
-      <div class="pn">${c.name} <span class="nc-tag">${c.kind}</span></div>
-      <div class="pa"><span class="pa-addr">${c.addr}</span></div>
+      <div class="pn">${esc(c.name)} <span class="nc-tag">${c.kind}</span></div>
+      <div class="pa"><span class="pa-addr">${esc(c.addr)}</span></div>
       <div class="pt"><span class="nc-date">개원 ${c.date}</span>${c.dept?` · ${c.dept}`:''}</div>
     </div>`).join('');
 }
@@ -1813,6 +1623,9 @@ async function loadFromGithub(force){
 }
 // 열 때 자동으로 최신 데이터 확인 (캐시 먼저 복원 → 백그라운드에서 변경 확인)
 window.addEventListener('load', async ()=>{
+  // 0) 저장해 둔 거래처 좌표 복원
+  const geo=await idbGet('geo');
+  if(geo){ gcache={...geo,...gcache}; applyGeoCache(); }
   // 1) 캐시 즉시 복원
   try{
     const cached=await idbGet(IDB_KEY);
@@ -1826,20 +1639,6 @@ window.addEventListener('load', async ()=>{
   setTimeout(()=>loadFromGithub(false), 1000);
 });
 
-function darkStyle(){return[
-  {elementType:'geometry',stylers:[{color:'#1a1d27'}]},
-  {elementType:'labels.text.fill',stylers:[{color:'#8b90b8'}]},
-  {elementType:'labels.text.stroke',stylers:[{color:'#1a1d27'}]},
-  {featureType:'administrative',elementType:'geometry',stylers:[{color:'#2e3150'}]},
-  {featureType:'administrative.locality',elementType:'labels.text.fill',stylers:[{color:'#9fa4c4'}]},
-  {featureType:'road',elementType:'geometry',stylers:[{color:'#2e3150'}]},
-  {featureType:'road.arterial',elementType:'geometry',stylers:[{color:'#3a3f60'}]},
-  {featureType:'road.highway',elementType:'geometry',stylers:[{color:'#4a5180'}]},
-  {featureType:'water',elementType:'geometry',stylers:[{color:'#0f1117'}]},
-  {featureType:'poi',elementType:'geometry',stylers:[{color:'#222536'}]},
-  {featureType:'poi.park',elementType:'geometry',stylers:[{color:'#1e2235'}]},
-  {featureType:'transit',elementType:'geometry',stylers:[{color:'#2e3150'}]},
-];}
 </script>
 
 <script src="https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=bk2yj9j9jx&submodules=geocoder"></script>
