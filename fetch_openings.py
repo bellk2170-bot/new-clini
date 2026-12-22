@@ -2,8 +2,11 @@
 # GitHub Actions에서 주기적으로 실행됩니다.
 # 필요한 Secrets: SERVICE_KEY (심평원), KAKAO_REST (카카오 REST API 키)
 
-import os, csv, subprocess, time, datetime, json, urllib.parse, urllib.request
+import os, sys, csv, subprocess, time, datetime, json, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
+
+sys.stdout.reconfigure(line_buffering=True)  # 진행 상황이 실행 기록에 바로 보이게
 
 SERVICE_KEY = os.environ.get("SERVICE_KEY", "").strip()
 KAKAO_REST  = os.environ.get("KAKAO_REST", "").strip()
@@ -57,8 +60,11 @@ except Exception as ex:
 BASE = "https://apis.data.go.kr/B551182/yadmOpCloInfoService2/getHospPharmacyOpCloList1"
 KAKAO_GEO = "https://dapi.kakao.com/v2/local/search/address.json"
 
-SIDO = ["110000","260000","270000","280000","290000","300000","310000","360000",
-        "410000","420000","430000","440000","450000","460000","470000","480000","500000"]
+# 심평원 자체 시도코드 (행정표준코드와 다름!)
+SIDO_NM = {"110000":"서울","210000":"부산","220000":"인천","230000":"대구","240000":"광주","250000":"대전",
+           "260000":"울산","310000":"경기","320000":"강원","330000":"충북","340000":"충남","350000":"전북",
+           "360000":"전남","370000":"경북","380000":"경남","390000":"제주","410000":"세종"}
+SIDO = list(SIDO_NM)
 
 # 최근 12개월치만 수집 (1년 넘은 건 제외)
 _t = datetime.date.today()
@@ -114,48 +120,61 @@ def clean_addr(addr):
     a = re.sub(r'\s+', ' ', a).strip()
     return a if a else addr
 
+geo_errors = []   # 연속 통신 오류 (키 오류·한도 초과·장애 감지용)
+GEO_STOP = 20
+
 def geocode_kakao(addr):
-    """카카오 주소 검색 API → (lat, lng) 또는 None. 실패 시 정제 주소로 재시도."""
-    import re
-    def _fetch(query):
+    """카카오 주소 검색 API → (lat, lng) 또는 (None, None). 실패 시 정제 주소로 재시도."""
+    for query in dict.fromkeys([addr, clean_addr(addr)]):
+        if len(geo_errors) >= GEO_STOP: return None, None
         try:
             req = urllib.request.Request(
                 KAKAO_GEO + "?" + urllib.parse.urlencode({"query": query, "size": 1}),
                 headers={"Authorization": f"KakaoAK {KAKAO_REST}", "User-Agent": "gh-action"})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                d = json.loads(r.read())
-            docs = d.get("documents", [])
-            if docs:
-                return docs[0]["y"], docs[0]["x"]
+            with urllib.request.urlopen(req, timeout=5) as r:
+                docs = json.loads(r.read()).get("documents", [])
+            geo_errors.clear()
+            if docs: return docs[0]["y"], docs[0]["x"]
         except Exception as e:
-            print(f"  [좌표오류] {query[:30]}: {e}")
-        return None, None
-
-    # 1차: 원본 주소
-    lat, lng = _fetch(addr)
-    if lat: return lat, lng
-    # 2차: 정제된 주소
-    cleaned = clean_addr(addr)
-    if cleaned != addr:
-        lat, lng = _fetch(cleaned)
-    return lat, lng
+            geo_errors.append(str(e))
+            if len(geo_errors) <= 3: print(f"  [좌표오류] {query[:30]}: {e}")
+    return None, None
 
 # ── 1단계: 개원 데이터 수집 ──────────────────────────────────
-rows = []
-for crtr in MONTHS:
-    for sido in SIDO:
+# 지난번 결과 (수집 실패분 유지 + 좌표 재사용)
+try:
+    with open("new-clinics.csv", encoding="utf-8-sig") as f:
+        prev_rows = list(csv.DictReader(f))
+except FileNotFoundError:
+    prev_rows = []
+
+def collect(job):
+    """한 기준월·시도 수집. 3번 시도해도 실패하면 None"""
+    crtr, sido = job
+    for attempt in range(3):
         try:
-            page, collected = 1, 0
+            out, page = [], 1
             while True:
-                total, cnt = parse_hira(fetch_hira(crtr, sido, page), rows)
-                collected += cnt
-                if cnt == 0 or collected >= total: break
+                total, cnt = parse_hira(fetch_hira(crtr, sido, page), out)
+                if cnt == 0 or len(out) >= total: return out
                 page += 1
-                time.sleep(0.15)
-            time.sleep(0.1)
         except Exception as ex:
-            print(f"[경고] {crtr}/{sido}: {ex}")
-    print(f"기준월 {crtr} 누적 {len(rows)}건")
+            err = ex
+            time.sleep(2 * (attempt + 1))
+    print(f"[경고] {crtr}/{SIDO_NM[sido]} 수집 실패: {err}")
+    return None
+
+jobs = [(c, s) for c in MONTHS for s in SIDO]
+rows, kept = [], 0
+with ThreadPoolExecutor(4) as ex:
+    for n, (job, got) in enumerate(zip(jobs, ex.map(collect, jobs)), 1):
+        ym = f"{job[0][:4]}-{job[0][4:]}"
+        old = [r for r in prev_rows if r["개설일자"].startswith(ym) and r["시도명"].startswith(SIDO_NM[job[1]])]
+        if got is None or (not got and len(old) >= 3):   # 실패했거나 갑자기 0건 → 지난번 자료 유지
+            got = [dict(r) for r in old]; kept += len(got)
+        rows += got
+        if n % len(SIDO) == 0: print(f"기준월 {job[0]} 완료 — 누적 {len(rows)}건")
+if kept: print(f"수집이 안 된 구간은 지난번 자료 {kept}건 유지")
 
 # 중복 제거
 seen, uniq = set(), []
@@ -165,33 +184,20 @@ for r in rows:
 print(f"중복 제거 후: {len(uniq)}건")
 
 # ── 2단계: 좌표 변환 (카카오) ────────────────────────────────
-# 이전 실행에서 저장된 좌표 재사용 (새 기관만 변환)
-prev_coords = {}
-try:
-    with open("new-clinics.csv", encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
-            if row.get("lat") and row.get("lng"):
-                prev_coords[row["도로명주소"]] = (row["lat"], row["lng"])
-    print(f"이전 좌표 {len(prev_coords)}건 재사용")
-except FileNotFoundError:
-    pass
-
-need_geo, reused, failed = 0, 0, 0
+# 이전 실행에서 저장된 좌표 재사용 (좌표 없는 기관만 변환)
+prev_coords = {r["도로명주소"]: (r["lat"], r["lng"]) for r in prev_rows if r.get("lat") and r.get("lng")}
 for r in uniq:
-    addr = r["도로명주소"]
-    if addr in prev_coords:
-        r["lat"], r["lng"] = prev_coords[addr]
-        reused += 1
-    elif addr:
-        lat, lng = geocode_kakao(addr)
-        if lat:
-            r["lat"], r["lng"] = lat, lng
-            need_geo += 1
-        else:
-            failed += 1
-        time.sleep(0.05)  # 카카오 rate limit 방지
-
-print(f"좌표: 신규변환 {need_geo}건 / 재사용 {reused}건 / 실패 {failed}건")
+    if r["도로명주소"] in prev_coords: r["lat"], r["lng"] = prev_coords[r["도로명주소"]]
+need = list(dict.fromkeys(r["도로명주소"] for r in uniq if r["도로명주소"] and not r["lat"]))
+print(f"좌표: 재사용 {len(uniq) - sum(1 for r in uniq if not r['lat'])}건 / 변환할 주소 {len(need)}건")
+with ThreadPoolExecutor(6) as ex:
+    found = dict(zip(need, ex.map(geocode_kakao, need)))
+for r in uniq:
+    lat, lng = found.get(r["도로명주소"], (None, None))
+    if lat: r["lat"], r["lng"] = lat, lng
+if len(geo_errors) >= GEO_STOP:
+    print(f"::warning::카카오 좌표 변환 중단 (KAKAO_REST 키 확인): {geo_errors[-1]}")
+print(f"좌표: 신규변환 {sum(1 for v in found.values() if v[0])}건 / 실패 {sum(1 for v in found.values() if not v[0])}건")
 
 # ── 3단계: CSV 저장 ──────────────────────────────────
 # 안전장치: 수집이 비정상적으로 적으면(0건 등) 기존 파일을 덮어쓰지 않음

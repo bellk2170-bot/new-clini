@@ -485,6 +485,7 @@ function classify(name, spec){
 
 // ===================== 주소 해석 (병합·지역·좌표변환·같은건물 판정 공용) =====================
 const SIDO_NAMES=[
+  ['전남광주통합특별시','전남광주'],['전남광주특별시','전남광주'],['전남광주','전남광주'],
   ['서울특별시','서울'],['부산광역시','부산'],['대구광역시','대구'],['인천광역시','인천'],
   ['광주광역시','광주'],['대전광역시','대전'],['울산광역시','울산'],['세종특별자치시','세종'],
   ['강원특별자치도','강원'],['전북특별자치도','전북'],['제주특별자치도','제주'],['제주특별시','제주'],
@@ -564,6 +565,7 @@ function parseAddr(a){
   m=rest.match(/^\s*([가-힣]{1,5}?구)(?=\s|$)/);
   if(!m && (METROS.includes(sido)&&!si || SI_WITH_GU.includes(si))) m=rest.match(/^\s*([가-힣]{1,5}?구)(?=[가-힣])/);
   if(m){ gu=m[1]; rest=rest.slice(m[0].length); }
+  if(sido==='전남광주') sido=si?'전남':'광주'; // 통합 전 주소와 같은 곳으로 인식되게
   if(!sido && si) sido=SIGUN[si]||null;
   if(!sido && gu){ const g=gu.slice(0,-1); sido=SEOUL_GU.includes(g)?'서울':INCHEON_GU.includes(g)?'인천':null; }
   m=rest.match(/^\s*([가-힣]+[읍면])(?=\s)/);
@@ -575,7 +577,13 @@ function parseAddr(a){
   _paCache.set(a,out);
   return out;
 }
-function addrPrefix(p){ return (p.sido||'')+p.si+p.gu; }
+// 도로명은 자치단체(시·군·자치구) 안에서 겹치지 않으므로, 일반 시는 구를 빼고 비교한다.
+// → 구가 생략됐거나 새로 생긴 구(화성시 동탄구 등)로 적혀도 같은 건물로 인식
+const GU_ALIAS={검단구:'서구',제물포구:'중구',영종구:'중구',동구:'중구'}; // 인천 행정구역 개편(2026)
+function addrPrefix(p){
+  if(p.si) return (p.sido||'')+p.si;
+  return (p.sido||'')+(p.sido==='인천'&&GU_ALIAS[p.gu]||p.gu);
+}
 function roadKey(p){ return p.road?addrPrefix(p)+'|'+p.road+' '+p.bno:null; }
 function jibunKey(p){ return p.jibun?addrPrefix(p)+'|'+p.jibun.area+' '+p.jibun.no:null; }
 
