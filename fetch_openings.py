@@ -20,31 +20,41 @@ if not KAKAO_REST:
 # 실패해도 아래 신규 개원 수집은 그대로 진행됩니다.
 PHARM = "https://apis.data.go.kr/B551182/pharmacyInfoService/getParmacyBasisList"
 
+def pharm_page(page, size):
+    """한 쪽 조회. 심평원 서버 오류(코드 99 등)가 잦아 간격을 늘려 가며 재시도"""
+    url = PHARM + "?" + urllib.parse.urlencode(
+        {"serviceKey": SERVICE_KEY, "numOfRows": str(size), "pageNo": str(page)})
+    for wait in (5, 15, 30, 0):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "gh-action"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                root = ET.fromstring(r.read())
+            code = root.findtext(".//resultCode")
+            if code == "00": return root
+            err = f"API 응답 {code}: {root.findtext('.//resultMsg') or root.findtext('.//returnAuthMsg')}"
+        except Exception as ex:
+            err = str(ex)
+        print(f"  약국 목록 {page}쪽 재시도: {err[:150]}")
+        time.sleep(wait)
+    raise RuntimeError(err)
+
 def update_pharmacies():
-    out, page, total = {}, 1, None
+    size = 1000
+    try:
+        root = pharm_page(1, size)
+    except RuntimeError:
+        size = 200          # 한 번에 많이 요청해서 나는 오류일 수 있어 작게 다시 시도
+        root = pharm_page(1, size)
+    total = int(root.findtext(".//totalCount") or 0)
+    out, page = {}, 1
     while True:
-        url = PHARM + "?" + urllib.parse.urlencode(
-            {"serviceKey": SERVICE_KEY, "numOfRows": "1000", "pageNo": str(page)})
-        for attempt in range(3):
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "gh-action"})
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    root = ET.fromstring(r.read())
-                break
-            except Exception:
-                if attempt == 2: raise
-                time.sleep(3)
-        code = root.findtext(".//resultCode")
-        if code != "00":
-            raise RuntimeError(f"API 응답 {code}: {root.findtext('.//resultMsg') or root.findtext('.//returnAuthMsg')}")
-        total = int(root.findtext(".//totalCount") or 0)
         items = root.findall(".//item")
         for it in items:
             name, addr = (it.findtext("yadmNm") or "").strip(), (it.findtext("addr") or "").strip()
             if name and addr: out[(name, addr)] = 1
-        if not items or page * 1000 >= total: break
+        if not items or page * size >= total: break
         page += 1
-        time.sleep(0.15)
+        root = pharm_page(page, size)
     if len(out) < 15000:   # 정상이면 2만 곳 이상
         raise RuntimeError(f"{len(out)}곳만 수집됨 — 기존 파일 유지")
     with open("pharmacies.csv", "w", encoding="utf-8-sig", newline="") as f:
@@ -55,10 +65,12 @@ def update_pharmacies():
 try:
     update_pharmacies()
 except Exception as ex:
-    print(f"::warning::약국 목록 갱신 실패 (약국정보서비스 활용신청 확인): {ex}")
+    print(f"::warning::약국 목록 갱신 실패: {ex}")
 
 BASE = "https://apis.data.go.kr/B551182/yadmOpCloInfoService2/getHospPharmacyOpCloList1"
 KAKAO_GEO = "https://dapi.kakao.com/v2/local/search/address.json"
+# GitHub 서버에서 카카오로 직접 접속하면 막히는 일이 있어, 내 Vercel 사이트를 거쳐서 조회한다
+KAKAO_RELAY = "https://new-clini.vercel.app/api/kakao"
 
 # 심평원 자체 시도코드 (행정표준코드와 다름!)
 SIDO_NM = {"110000":"서울","210000":"부산","220000":"인천","230000":"대구","240000":"광주","250000":"대전",
@@ -123,16 +135,34 @@ def clean_addr(addr):
 geo_errors = []   # 연속 통신 오류 (키 오류·한도 초과·장애 감지용)
 GEO_STOP = 20
 
+def ask_kakao(query, relay):
+    if relay:
+        url = KAKAO_RELAY + "?" + urllib.parse.urlencode({"type": "address", "query": query, "size": 1})
+        head = {"x-relay-key": KAKAO_REST}
+    else:
+        url = KAKAO_GEO + "?" + urllib.parse.urlencode({"query": query, "size": 1})
+        head = {"Authorization": f"KakaoAK {KAKAO_REST}"}
+    req = urllib.request.Request(url, headers={**head, "User-Agent": "gh-action"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read()).get("documents", [])
+
+def pick_route():
+    """카카오에 닿는 길을 고른다: Vercel 경유 → 직접. 둘 다 안 되면 None"""
+    for relay in (True, False):
+        try:
+            if ask_kakao("서울 중구 세종대로 110", relay): return relay
+            err = "결과 없음"
+        except Exception as e:
+            err = str(e)
+        print(f"  [좌표] {'Vercel 경유' if relay else '카카오 직접'} 접속 실패: {err}")
+    return None
+
 def geocode_kakao(addr):
     """카카오 주소 검색 API → (lat, lng) 또는 (None, None). 실패 시 정제 주소로 재시도."""
     for query in dict.fromkeys([addr, clean_addr(addr)]):
-        if len(geo_errors) >= GEO_STOP: return None, None
+        if ROUTE is None or len(geo_errors) >= GEO_STOP: return None, None
         try:
-            req = urllib.request.Request(
-                KAKAO_GEO + "?" + urllib.parse.urlencode({"query": query, "size": 1}),
-                headers={"Authorization": f"KakaoAK {KAKAO_REST}", "User-Agent": "gh-action"})
-            with urllib.request.urlopen(req, timeout=5) as r:
-                docs = json.loads(r.read()).get("documents", [])
+            docs = ask_kakao(query, ROUTE)
             geo_errors.clear()
             if docs: return docs[0]["y"], docs[0]["x"]
         except Exception as e:
@@ -190,13 +220,16 @@ for r in uniq:
     if r["도로명주소"] in prev_coords: r["lat"], r["lng"] = prev_coords[r["도로명주소"]]
 need = list(dict.fromkeys(r["도로명주소"] for r in uniq if r["도로명주소"] and not r["lat"]))
 print(f"좌표: 재사용 {len(uniq) - sum(1 for r in uniq if not r['lat'])}건 / 변환할 주소 {len(need)}건")
+ROUTE = pick_route() if need else None
 with ThreadPoolExecutor(6) as ex:
     found = dict(zip(need, ex.map(geocode_kakao, need)))
 for r in uniq:
     lat, lng = found.get(r["도로명주소"], (None, None))
     if lat: r["lat"], r["lng"] = lat, lng
-if len(geo_errors) >= GEO_STOP:
-    print(f"::warning::카카오 좌표 변환 중단 (KAKAO_REST 키 확인): {geo_errors[-1]}")
+if need and ROUTE is None:
+    print("::warning::카카오에 접속하지 못해 좌표 변환을 건너뜀 (앱이 대신 변환함)")
+elif len(geo_errors) >= GEO_STOP:
+    print(f"::warning::좌표 변환 중단: {geo_errors[-1]}")
 print(f"좌표: 신규변환 {sum(1 for v in found.values() if v[0])}건 / 실패 {sum(1 for v in found.values() if not v[0])}건")
 
 # ── 3단계: CSV 저장 ──────────────────────────────────
