@@ -6,6 +6,7 @@ import os, sys, csv, subprocess, time, datetime, json, urllib.parse, urllib.requ
 from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 
+START = time.time()
 sys.stdout.reconfigure(line_buffering=True)  # 진행 상황이 실행 기록에 바로 보이게
 
 SERVICE_KEY = os.environ.get("SERVICE_KEY", "").strip()
@@ -38,7 +39,13 @@ def pharm_page(page, size):
         time.sleep(wait)
     raise RuntimeError(err)
 
-def update_pharmacies():
+def read_pharm(root, out):
+    for it in root.findall(".//item"):
+        name, addr = (it.findtext("yadmNm") or "").strip(), (it.findtext("addr") or "").strip()
+        if name and addr: out[(name, addr)] = 1
+
+def collect_pharmacies():
+    """약국 목록 수집. 일부 쪽이 실패하면 건너뛰었다가 마지막에 한 번 더 시도하고, 받은 만큼 돌려준다"""
     size = 1000
     try:
         root = pharm_page(1, size)
@@ -46,24 +53,35 @@ def update_pharmacies():
         size = 200          # 한 번에 많이 요청해서 나는 오류일 수 있어 작게 다시 시도
         root = pharm_page(1, size)
     total = int(root.findtext(".//totalCount") or 0)
-    out, page = {}, 1
-    while True:
-        items = root.findall(".//item")
-        for it in items:
-            name, addr = (it.findtext("yadmNm") or "").strip(), (it.findtext("addr") or "").strip()
-            if name and addr: out[(name, addr)] = 1
-        if not items or page * size >= total: break
-        page += 1
-        root = pharm_page(page, size)
-    if len(out) < 15000:   # 정상이면 2만 곳 이상
-        raise RuntimeError(f"{len(out)}곳만 수집됨 — 기존 파일 유지")
-    with open("pharmacies.csv", "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.writer(f); w.writerow(["name", "addr"]); w.writerows(sorted(out))
-    subprocess.run(["git", "add", "pharmacies.csv"], check=True)  # 커밋은 워크플로의 저장 단계에서 함께
-    print(f"약국 목록 {len(out)}곳 저장")
+    out, todo = {}, list(range(2, -(-total // size) + 1))
+    read_pharm(root, out)
+    for _ in range(2):
+        failed = []
+        for page in todo:
+            if len(failed) >= 5 or time.time() - START > 15 * 60: failed.append(page); continue
+            try: read_pharm(pharm_page(page, size), out)
+            except RuntimeError: failed.append(page)
+        todo = failed
+        if not todo: break
+    print(f"약국 목록 {len(out)}곳 수집 (전체 {total}곳, 못 받은 쪽 {len(todo)}개)")
+    if todo:   # 못 받은 쪽은 지난번 파일로 보충
+        try:
+            with open("pharmacies.csv", encoding="utf-8-sig") as f:
+                for r in csv.DictReader(f): out[(r["name"], r["addr"])] = 1
+        except FileNotFoundError: pass
+    if len(out) < 10000: raise RuntimeError(f"{len(out)}곳만 수집됨 — 저장하지 않음")
+    return out
 
+def save_pharmacies():
+    if not pharmacies: return
+    with open("pharmacies.csv", "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f); w.writerow(["name", "addr"]); w.writerows(sorted(pharmacies))
+    subprocess.run(["git", "add", "pharmacies.csv"], check=True)  # 커밋은 워크플로의 저장 단계에서 함께
+    print(f"약국 목록 {len(pharmacies)}곳 저장")
+
+pharmacies = None
 try:
-    update_pharmacies()
+    pharmacies = collect_pharmacies()
 except Exception as ex:
     print(f"::warning::약국 목록 갱신 실패: {ex}")
 
@@ -181,19 +199,24 @@ except FileNotFoundError:
 def collect(job):
     """한 기준월·시도 수집. 3번 시도해도 실패하면 None"""
     crtr, sido = job
+    # 심평원 서버가 계속 실패하거나 너무 오래 걸리면 나머지는 지난번 자료로 대신한다
+    if fails[0] >= 12 or time.time() - START > 25 * 60: return None
     for attempt in range(3):
         try:
             out, page = [], 1
             while True:
                 total, cnt = parse_hira(fetch_hira(crtr, sido, page), out)
-                if cnt == 0 or len(out) >= total: return out
+                if cnt == 0 or len(out) >= total: fails[0] = 0; return out
                 page += 1
         except Exception as ex:
             err = ex
             time.sleep(2 * (attempt + 1))
-    print(f"[경고] {crtr}/{SIDO_NM[sido]} 수집 실패: {err}")
+    fails[0] += 1
+    print(f"[경고] {crtr}/{SIDO_NM[sido]} 수집 실패: {str(err)[:120]}")
+    if fails[0] == 12: print("::warning::심평원 서버가 계속 응답하지 않아 나머지는 지난번 자료를 유지")
     return None
 
+fails = [0]   # 연속 실패 횟수
 jobs = [(c, s) for c in MONTHS for s in SIDO]
 rows, kept = [], 0
 with ThreadPoolExecutor(4) as ex:
@@ -233,6 +256,11 @@ elif len(geo_errors) >= GEO_STOP:
 print(f"좌표: 신규변환 {sum(1 for v in found.values() if v[0])}건 / 실패 {sum(1 for v in found.values() if not v[0])}건")
 
 # ── 3단계: CSV 저장 ──────────────────────────────────
+# 실행하는 동안 저장소에 올라온 파일이 있으면 먼저 받아온다 (마지막 push --force로 지워지지 않게)
+g = subprocess.run(["git", "pull", "--ff-only"], capture_output=True, text=True)
+print("저장소 최신 상태 확인:", (g.stdout or g.stderr).strip().splitlines()[-1:] )
+save_pharmacies()
+
 # 안전장치: 수집이 비정상적으로 적으면(0건 등) 기존 파일을 덮어쓰지 않음
 if len(uniq) < 50:   # 정상이면 보통 수백~2000건대
     print(f"⚠ 수집 {len(uniq)}건 — 비정상으로 적어 저장 중단(기존 파일 보존)")
