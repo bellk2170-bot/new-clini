@@ -2,7 +2,7 @@
 # GitHub Actions에서 주기적으로 실행됩니다.
 # 필요한 Secrets: SERVICE_KEY (심평원), KAKAO_REST (카카오 REST API 키)
 
-import os, csv, time, datetime, json, urllib.parse, urllib.request
+import os, csv, subprocess, time, datetime, json, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 SERVICE_KEY = os.environ.get("SERVICE_KEY", "").strip()
@@ -11,6 +11,48 @@ if not SERVICE_KEY:
     raise SystemExit("SERVICE_KEY 없음. 깃헙 Settings > Secrets 에 등록하세요.")
 if not KAKAO_REST:
     raise SystemExit("KAKAO_REST 없음. 깃헙 Settings > Secrets 에 등록하세요.")
+
+# ── 전국 약국 목록 (지도 앱에서 거래처의 약국 이름을 찾는 용도) ─────────────
+# 공공데이터포털에서 "건강보험심사평가원_약국정보서비스" 활용신청이 되어 있어야 합니다.
+# 실패해도 아래 신규 개원 수집은 그대로 진행됩니다.
+PHARM = "https://apis.data.go.kr/B551182/pharmacyInfoService/getParmacyBasisList"
+
+def update_pharmacies():
+    out, page, total = {}, 1, None
+    while True:
+        url = PHARM + "?" + urllib.parse.urlencode(
+            {"serviceKey": SERVICE_KEY, "numOfRows": "1000", "pageNo": str(page)})
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "gh-action"})
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    root = ET.fromstring(r.read())
+                break
+            except Exception:
+                if attempt == 2: raise
+                time.sleep(3)
+        code = root.findtext(".//resultCode")
+        if code != "00":
+            raise RuntimeError(f"API 응답 {code}: {root.findtext('.//resultMsg') or root.findtext('.//returnAuthMsg')}")
+        total = int(root.findtext(".//totalCount") or 0)
+        items = root.findall(".//item")
+        for it in items:
+            name, addr = (it.findtext("yadmNm") or "").strip(), (it.findtext("addr") or "").strip()
+            if name and addr: out[(name, addr)] = 1
+        if not items or page * 1000 >= total: break
+        page += 1
+        time.sleep(0.15)
+    if len(out) < 15000:   # 정상이면 2만 곳 이상
+        raise RuntimeError(f"{len(out)}곳만 수집됨 — 기존 파일 유지")
+    with open("pharmacies.csv", "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f); w.writerow(["name", "addr"]); w.writerows(sorted(out))
+    subprocess.run(["git", "add", "pharmacies.csv"], check=True)  # 커밋은 워크플로의 저장 단계에서 함께
+    print(f"약국 목록 {len(out)}곳 저장")
+
+try:
+    update_pharmacies()
+except Exception as ex:
+    print(f"::warning::약국 목록 갱신 실패 (약국정보서비스 활용신청 확인): {ex}")
 
 BASE = "https://apis.data.go.kr/B551182/yadmOpCloInfoService2/getHospPharmacyOpCloList1"
 KAKAO_GEO = "https://dapi.kakao.com/v2/local/search/address.json"
