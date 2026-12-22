@@ -9,9 +9,12 @@ export default async function handler(req, res) {
   if (!site) {
     try { ok = new URL(req.headers.referer).host === req.headers.host; } catch (e) { ok = false; }
   }
+  // GitHub Actions(fetch_openings.py)는 같은 카카오 키를 알고 있을 때만 허용
+  const relay = req.headers['x-relay-key'];
+  if (!ok && relay && process.env.KAKAO_REST_KEY) ok = relay === process.env.KAKAO_REST_KEY.trim();
   if (!ok) { res.status(403).json({ message: '허용되지 않은 요청' }); return; }
 
-  const key = process.env.KAKAO_REST_KEY;
+  const key = (process.env.KAKAO_REST_KEY || '').trim();
   if (!key) { res.status(500).json({ message: 'Vercel에 KAKAO_REST_KEY가 등록되지 않았습니다' }); return; }
 
   const type = req.query.type;
