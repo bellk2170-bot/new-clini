@@ -15,7 +15,7 @@ export default async function handler(req, res) {
   if (!key) { res.status(500).json({ message: 'Vercel에 KAKAO_REST_KEY가 등록되지 않았습니다' }); return; }
 
   const type = req.query.type;
-  if (type !== 'keyword' && type !== 'category') { res.status(400).json({ message: 'type 오류' }); return; }
+  if (!['keyword', 'category', 'address'].includes(type)) { res.status(400).json({ message: 'type 오류' }); return; }
   const qs = new URLSearchParams();
   for (const k of ALLOWED) if (typeof req.query[k] === 'string') qs.set(k, req.query[k]);
 
