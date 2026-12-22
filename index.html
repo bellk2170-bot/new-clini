@@ -635,6 +635,12 @@ function matchNames(d, list){
   const open=()=>d.subs.filter(s=>!s.name), had=new Set(d.subs.map(s=>s.name));
   let hit=false; const set=(s,n,guess)=>{ s.name=n; s.guess=guess; hit=true; };
   const L=list.map(p=>({name:p.name,u:unitNos(p.detail),f:floorNo(p.detail)}));
+  // 0) 도매가 줄여 쓴 이름("중앙(성남)", "중앙2")은 같은 건물 약국의 정식 이름으로 바꿈
+  const base=(n)=>n.replace(/\([^)]*\)/g,'').replace(/약국/g,'').replace(/\d+$/,'').replace(/\s/g,'');
+  for(const s of d.subs.filter(x=>x.own)){
+    const c=L.filter(p=>base(p.name)&&base(p.name)===base(s.name));
+    if(c.length===1&&c[0].name!==s.name) set(s,c[0].name,false);
+  }
   // 1) 호수가 겹치는 약국이 하나뿐이면 확정
   for(const s of open()){
     const u=unitNos(s.detail); if(!u.size) continue;
@@ -657,10 +663,10 @@ function matchNames(d, list){
   return true;
 }
 function setTitle(d){
-  d.titled=d.subs.some(s=>s.own);
-  // 목록 제목은 주소로 고정. 판매자료의 거래처명 칸에 실제 이름이 있던 곳(병원 등)만 이름으로 표시
-  const names=[...new Set(d.subs.filter(s=>s.own).map(s=>s.name))];
-  d.name=names.length?names[0]+(d.subs.length>1?` 외 ${d.subs.length-1}`:''):(isImpreciseAddr(d.addr)?d.addr:cleanAddrForGeocode(d.addr));
+  // 목록 제목은 항상 주소. 판매자료에 적힌 거래처명은 아랫줄에 표시
+  d.name=isImpreciseAddr(d.addr)?d.addr:cleanAddrForGeocode(d.addr);
+  const own=[...new Set(d.subs.filter(s=>s.own).map(s=>s.name))];
+  d.own=own.length?own[0]+(own.length>1?` 외 ${own.length-1}`:''):'';
   d.srch=[d.name,d.addr,cleanAddrForGeocode(d.addr),...d.subs.map(s=>s.name+' '+s.addr+' '+s.biz)].join(' ').toLowerCase();
 }
 function applyPharmList(){
@@ -668,7 +674,7 @@ function applyPharmList(){
   for(const d of allData){
     if(isImpreciseAddr(d.addr)) continue;
     const L=pharmIdx.get(d.key);
-    if(L&&d.subs.some(s=>!s.name)&&matchNames(d,L)) setTitle(d);
+    if(L&&matchNames(d,L)) setTitle(d);
   }
 }
 // pharmacies.csv(심평원 자동 수집) + pharmacies-extra.csv(직접 추가하는 약국: name,addr)
@@ -1075,9 +1081,10 @@ function toggleSort(){
 }
 
 const LIST_PAGE=200; let _view=[], _shown=0;
+// 제목이 주소이므로 아랫줄에는 약국 이름(누르면 채워짐) → 판매자료의 거래처명 → 주소 원문 순으로 표시
 function addrLineHtml(d){
-  // 제목이 이미 주소이므로, 약국을 찾으면 아랫줄에 약국 이름 표시 (제목이 병원 이름이면 주소 유지)
-  if(d.pharmLabel&&!d.titled) return `<span class="pa-pharm">${esc(d.pharmLabel)}</span>`;
+  if(d.pharmLabel) return `<span class="pa-pharm">${esc(d.pharmLabel)}</span>`;
+  if(d.own) return `<span class="pa-pharm">${esc(d.own)}</span>`;
   return `<span class="pa-addr">${esc(d.addr||'-')}</span>`+(isImpreciseAddr(d.addr)?'<span style="color:var(--red);font-size:10px;flex-shrink:0">⚠번지없음</span>':'');
 }
 function cardHtml(d){
@@ -1150,7 +1157,7 @@ function subHtml(s){
 
 function drawSubs(d){
   const subs=d.subs.filter(s=>PRODS.some(p=>s.prods[p]&&activeProd.has(p))).sort((a,b)=>PROD_SUM(b)-PROD_SUM(a));
-  document.getElementById('pp-s').innerHTML=(d.subs.length>1||d.subs[0].biz)
+  document.getElementById('pp-s').innerHTML=subs.length
     ?`<details class="subs" open><summary>사업자별 매출 ${subs.length}곳</summary>${subs.map(subHtml).join('')}</details>`:'';
 }
 
@@ -1177,14 +1184,14 @@ async function showPopup(d){
   switchTab('same');
   const {same,pharm,near,err}=await getClinics(d);
   // 목록에서 이름을 못 찾았으면 카카오의 같은 건물 약국으로 보충
-  if(pharm.length&&d.subs.some(s=>!s.name)&&matchNames(d,pharm.map(p=>({name:p.name,detail:p.detail||''})))){
+  if(pharm.length&&matchNames(d,pharm.map(p=>({name:p.name,detail:p.detail||''})))){
     setTitle(d);
     if(selData===d) drawSubs(d);
   }
   if(pharm.length&&!d.pharmLabel){
     d.pharmLabel=`💊 ${pharm[0].name}${pharm.length>1?` 외 ${pharm.length-1}`:''}`;
-    const el=document.querySelector(`.pi[data-ai="${d.i}"] .pa`); if(el) el.innerHTML=addrLineHtml(d);
   }
+  if(!newMode){ const c=document.querySelector(`.pi[data-ai="${d.i}"]`); if(c) c.outerHTML=cardHtml(d); }
   if(selData!==d) return; // 검색 도중 다른 거래처를 누른 경우
   const none=(t)=>err?`<div class="cli-empty" style="color:var(--red);font-size:11px">⚠ 카카오 검색 오류: ${esc(err)}</div>`:`<div class="cli-empty">${t}</div>`;
   box('pp-same', same.length?same.map(c=>cliHtml(c)).join(''):none('같은 건물 의원 없음'));
